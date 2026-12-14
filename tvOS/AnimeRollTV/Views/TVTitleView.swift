@@ -20,6 +20,9 @@ struct TVTitleView: View {
     @State private var deleting: EpisodeDTO?
     @State private var editing: EpisodeDTO?
     @State private var editNumber = ""
+    @State private var renaming: EpisodeDTO?
+    @State private var newName = ""
+    @State private var naming: SeriesDTO?
     @State private var deletingSeries = false
     @State private var relinking = false
     @State private var relinkText = ""
@@ -92,6 +95,12 @@ struct TVTitleView: View {
             Button(editing?.extra == true ? "Save as regular episode" : "Save as extra (EX)") { saveEdit(extra: editing?.extra != true) }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Extras are not counted in AniList progress.") }
+        .alert("Episode name", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name (empty = automatic)", text: $newName)
+            Button("Save") { rename() }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(item: $naming) { s in TVEpisodeNamesView(series: s, title: media?.title ?? s.title) { Task { await load() } } }
         .sheet(isPresented: $showListSheet) {
             TVListStatusSheet(entry: entry, total: media?.episodes) { update in
                 guard let id = ref.aniListId else { return entry }
@@ -145,6 +154,15 @@ struct TVTitleView: View {
         catch { deleteError = error.localizedDescription }
     }
 
+    private func rename() {
+        let title = newName.trimmingCharacters(in: .whitespaces)
+        guard let ep = renaming, title != (ep.title ?? "") else { return }
+        Task {
+            do { try await session.api.editEpisode(ep.id, number: nil, isExtra: nil, title: title); await load() }
+            catch { deleteError = error.localizedDescription }
+        }
+    }
+
     private func saveEdit(extra: Bool) {
         guard let ep = editing, let n = Double(editNumber.replacingOccurrences(of: ",", with: ".")) else { return }
         Task {
@@ -167,7 +185,7 @@ struct TVTitleView: View {
     private func episodeCard(_ ep: EpisodeDTO) -> some View {
         let image: URL? = (series?.bannerUrl ?? series?.posterUrl).flatMap { URL(string: $0) }
         return Button { play(ep) } label: {
-            TVPoster(title: ep.title ?? "Episode \(ep.numberLabel)", url: image, badge: episodeBadge(ep),
+            TVPoster(title: ep.title ?? String(localized: "Episode \(ep.numberLabel)"), url: image, badge: episodeBadge(ep),
                      meta: episodeMeta(ep), progress: ep.progressFraction, wide: true)
         }
         .buttonStyle(.borderless)
@@ -178,9 +196,11 @@ struct TVTitleView: View {
             Button("Repair on server") { Task { try? await session.api.repairEpisode(ep.id) } }
             if offline.isDownloaded(ep.id) { Button("Remove from Apple TV", role: .destructive) { offline.delete(ep.id) } }
             Button("Edit number…") { editNumber = ep.numberLabel.replacingOccurrences(of: "X", with: ""); editing = ep }
+            Button("Rename…") { newName = ep.title ?? ""; renaming = ep }
             Button("Delete from server…", role: .destructive) { deleting = ep }
             if let series {
                 Button("Refresh info and images from AniList") { Task { await saveSeries(series, SeriesEdit(refreshFromAniList: true)) } }
+                Button("Episode names…") { naming = series }
                 Button("Change AniList ID…") { relinkText = series.aniListId.map(String.init) ?? ""; relinking = true }
                 Button("Delete the whole series from the server…", role: .destructive) { deletingSeries = true }
             }
@@ -415,5 +435,78 @@ struct TVSourcesView: View {
             queued.formUnion(items.map { "\(provider.id)|\($0.sourceRef)" })
             sent += items.count; selection = []
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Takes the names of the episodes from AniList, MyAnimeList or Crunchyroll; names typed by hand are kept.
+struct TVEpisodeNamesView: View {
+    let series: SeriesDTO
+    let title: String
+    let changed: () -> Void
+
+    @Environment(AppSession.self) private var session
+    @State private var crunchyroll = false
+    @State private var results: [SourceSearchResult]?
+    @State private var seriesRef = ""
+    @State private var seasons: [String]?
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Text("Episode names").font(DS.display(48, 800))
+                Text("Takes the names of the episodes from an online source. Names you typed yourself are kept.")
+                    .font(DS.body(24)).foregroundStyle(DS.textSecondary)
+                if let seasons {
+                    Text("Which season?").font(DS.body(26))
+                    ForEach(seasons, id: \.self) { season in Button(season) { fetch("crunchyroll", ref: seriesRef, season: season) } }
+                } else if let results {
+                    if results.isEmpty { Text("No results").font(DS.body(24)).foregroundStyle(DS.textTertiary) }
+                    ForEach(results) { r in Button(r.title) { fetch("crunchyroll", ref: r.ref) } }
+                } else {
+                    if series.aniListId != nil {
+                        Button("From AniList") { fetch("anilist") }
+                        Button("From MyAnimeList") { fetch("mal") }
+                    }
+                    if crunchyroll { Button("From Crunchyroll") { search() } }
+                }
+                if busy { ProgressView() }
+                if let message { Text(message).font(DS.body(24)) }
+            }
+            .disabled(busy)
+            .frame(maxWidth: .infinity)
+            .padding(60)
+        }
+        .background(DS.background)
+        .task { crunchyroll = (try? await session.api.providers())?.contains { $0.id == "crunchyroll" && $0.enabled } ?? false }
+    }
+
+    private func search() {
+        busy = true; message = nil
+        Task {
+            do { results = try await session.api.search(source: "crunchyroll", query: title) }
+            catch { message = error.localizedDescription }
+            busy = false
+        }
+    }
+
+    private func fetch(_ source: String, ref: String? = nil, season: String? = nil) {
+        busy = true; message = nil
+        Task {
+            do {
+                let r = try await session.api.episodeNames(seriesId: series.id, source: source, ref: ref, season: season)
+                if let options = r.seasons {
+                    seriesRef = ref ?? ""; seasons = options
+                } else {
+                    seasons = nil; results = nil
+                    var text = String(localized: "Names updated: \(r.updated).")
+                    if !r.missing.isEmpty { text += " " + String(localized: "No name found for: \(r.missing.map { String(format: "%g", $0) }.joined(separator: ", ")).") }
+                    message = text
+                    changed()
+                }
+            } catch { message = error.localizedDescription }
+            busy = false
+        }
     }
 }

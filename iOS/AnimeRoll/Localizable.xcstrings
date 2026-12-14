@@ -2481,6 +2481,136 @@
           }
         }
       }
+    },
+    "Episode names…": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nomi degli episodi…"
+          }
+        }
+      }
+    },
+    "Episode names": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nomi degli episodi"
+          }
+        }
+      }
+    },
+    "Takes the names of the episodes from an online source. Names you typed yourself are kept.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prende i nomi degli episodi da una fonte online. I nomi scritti da te restano."
+          }
+        }
+      }
+    },
+    "From AniList": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Da AniList"
+          }
+        }
+      }
+    },
+    "From MyAnimeList": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Da MyAnimeList"
+          }
+        }
+      }
+    },
+    "From Crunchyroll": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Da Crunchyroll"
+          }
+        }
+      }
+    },
+    "Which season?": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quale stagione?"
+          }
+        }
+      }
+    },
+    "Search on Crunchyroll": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerca su Crunchyroll"
+          }
+        }
+      }
+    },
+    "No results": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessun risultato"
+          }
+        }
+      }
+    },
+    "Names updated: %lld.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nomi aggiornati: %lld."
+          }
+        }
+      }
+    },
+    "No name found for: %@.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessun nome trovato per: %@."
+          }
+        }
+      }
+    },
+    "Edit episode": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifica episodio"
+          }
+        }
+      }
+    },
+    "Name (empty = automatic)": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome (vuoto = automatico)"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

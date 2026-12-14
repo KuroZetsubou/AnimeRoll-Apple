@@ -171,6 +171,8 @@ public struct EpisodeDTO: Codable, Hashable, Identifiable, Sendable {
     public let positionSeconds: Double?
     public let completed: Bool
     public let isExtra: Bool?
+    /// "custom", "anilist", "mal", "crunchyroll"; nil when the episode has no name of its own.
+    public let titleSource: String?
 
     /// Bonus content (EX1): not counted for AniList.
     public var extra: Bool { isExtra ?? false }
@@ -185,6 +187,13 @@ public struct EpisodeDTO: Codable, Hashable, Identifiable, Sendable {
         guard let p = positionSeconds, let d = durationSeconds, d > 0 else { return nil }
         return min(1, p / d)
     }
+}
+
+/// Answer to "take the episode names from…": when `seasons` is set nothing changed, ask again with one of them.
+public struct EpisodeNames: Codable, Hashable, Sendable {
+    public let updated: Int
+    public let missing: [Double]
+    public let seasons: [String]?
 }
 
 public struct ContinueWatching: Codable, Hashable, Sendable {

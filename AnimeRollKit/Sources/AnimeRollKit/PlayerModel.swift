@@ -118,7 +118,7 @@ public final class PlayerModel {
         cancelAutoNext()
         setShowNextUp(false)
         title = series?.title ?? ""
-        subtitle = "Episode \(ep.numberLabel)" + (ep.title.map { $0.hasPrefix("Episode") ? "" : " · \($0)" } ?? "")
+        subtitle = String(localized: "Episode \(ep.numberLabel)", bundle: .module) + (ep.title.map { " · \($0)" } ?? "")
         nextEpisode = playlistEpisodes.first { $0.number > ep.number }
 
         var resume = ep.completed ? nil : ep.positionSeconds

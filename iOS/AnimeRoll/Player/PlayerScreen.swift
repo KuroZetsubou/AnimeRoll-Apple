@@ -362,7 +362,7 @@ private struct EpisodePanel: View {
                     Button { Task { await model.play(ep) } } label: {
                         HStack {
                             Text("E\(ep.numberLabel)").font(.subheadline.monospacedDigit().bold()).frame(width: 44, alignment: .leading)
-                            Text(ep.title ?? "Episode").lineLimit(1)
+                            Text(ep.title ?? String(localized: "Episode \(ep.numberLabel)")).lineLimit(1)
                             Spacer()
                             if ep.id == model.currentEpisode?.id { Image(systemName: "speaker.wave.2.fill").foregroundStyle(DS.accent) }
                             else if ep.completed { Image(systemName: "checkmark").foregroundStyle(.secondary) }

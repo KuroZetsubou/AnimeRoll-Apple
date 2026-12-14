@@ -254,9 +254,15 @@ public final class APIClient: @unchecked Sendable {
     @discardableResult
     public func editSeries(_ id: Int, _ edit: SeriesEdit) async throws -> SeriesDTO { try await send("PATCH", "api/library/series/\(id)", json: edit) }
     /// Fixes the number of one episode and/or flags it as extra content (EX1, not counted on AniList).
-    public func editEpisode(_ id: Int, number: Double?, isExtra: Bool?) async throws {
-        struct Body: Encodable { let number: Double?; let isExtra: Bool? }
-        try await sendNoContent("PATCH", "api/library/episodes/\(id)", json: Body(number: number, isExtra: isExtra))
+    /// `title`: nil keeps the name, "" goes back to "Episode N".
+    public func editEpisode(_ id: Int, number: Double?, isExtra: Bool?, title: String? = nil) async throws {
+        struct Body: Encodable { let number: Double?; let isExtra: Bool?; let title: String? }
+        try await sendNoContent("PATCH", "api/library/episodes/\(id)", json: Body(number: number, isExtra: isExtra, title: title))
+    }
+    /// Names the episodes of a series after "anilist", "mal" or "crunchyroll" (which needs `ref`, the series on Crunchyroll).
+    public func episodeNames(seriesId: Int, source: String, ref: String? = nil, season: String? = nil) async throws -> EpisodeNames {
+        struct Body: Encodable { let source: String; let ref: String?; let season: String? }
+        return try await send("POST", "api/library/series/\(seriesId)/episode-titles", json: Body(source: source, ref: ref, season: season))
     }
     /// Deletes the file, subtitles and progress of an episode from the server (the series goes with its last episode).
     public func deleteEpisode(_ id: Int) async throws { _ = try await request("DELETE", "api/library/episodes/\(id)") }

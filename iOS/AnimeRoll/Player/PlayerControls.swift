@@ -313,7 +313,7 @@ struct PlayerEpisodesSheet: View {
                                 }
                                 .frame(width: 36, height: 36)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(ep.title ?? "Episode \(ep.numberLabel)").font(DS.body(15, 600)).lineLimit(1)
+                                    Text(ep.title ?? String(localized: "Episode \(ep.numberLabel)")).font(DS.body(15, 600)).lineLimit(1)
                                     if let d = ep.durationSeconds { Text(d.durationLabel).font(DS.body(12)).foregroundStyle(DS.textTertiary) }
                                 }
                                 Spacer()

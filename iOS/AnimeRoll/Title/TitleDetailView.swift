@@ -101,6 +101,7 @@ struct TitleDetailView: View {
     @State private var moving: [EpisodeDTO]?
     @State private var editing: EpisodeDTO?
     @State private var editingSeries = false
+    @State private var naming = false
 
     init(ref: TitleRef, inlinePlayer: Bool = false) {
         self.ref = ref
@@ -176,6 +177,11 @@ struct TitleDetailView: View {
                     editingSeries = false
                     if relinked { sheet?.close() } else { Task { await model.load(session.api) } }
                 }
+            }
+        }
+        .sheet(isPresented: $naming) {
+            if let series = model.series {
+                EpisodeNamesSheet(series: series, title: model.title) { Task { await model.load(session.api) } }
             }
         }
         .sheet(item: $editing) { ep in
@@ -371,6 +377,7 @@ struct TitleDetailView: View {
                             Task { try? await session.api.repairSeries(series.id) }
                         }
                         Button("Edit info and images…", systemImage: "pencil") { editingSeries = true }
+                        Button("Episode names…", systemImage: "textformat") { naming = true }
                         Button("Move the series to another…", systemImage: "arrow.right.circle") { moving = model.episodes }
                         Button("Delete series from server…", systemImage: "trash", role: .destructive) { deletingSeries = true }
                     } label: { Label("More", systemImage: "ellipsis") }
@@ -466,7 +473,7 @@ struct EpisodeRow: View {
                     }
                     .frame(width: 36, height: 36)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(episode.title ?? "Episode \(episode.numberLabel)").font(DS.body(15, 600)).lineLimit(1)
+                        Text(episode.title ?? String(localized: "Episode \(episode.numberLabel)")).font(DS.body(15, 600)).lineLimit(1)
                         Text([episode.durationSeconds.flatMap { $0 >= 60 ? $0.durationLabel : nil }, episode.sizeBytes.fileSize, episode.source.capitalized]
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(DS.body(12)).foregroundStyle(DS.textTertiary)
@@ -634,6 +641,7 @@ struct EditEpisodeSheet: View {
     @Environment(AppSession.self) private var session
     @State private var number: String
     @State private var isExtra: Bool
+    @State private var name: String
     @State private var busy = false
     @State private var error: String?
 
@@ -641,13 +649,16 @@ struct EditEpisodeSheet: View {
         self.episode = episode; self.done = done
         _number = State(initialValue: episode.number.rounded() == episode.number ? String(Int(episode.number)) : String(episode.number))
         _isExtra = State(initialValue: episode.extra)
+        _name = State(initialValue: episode.title ?? "")
     }
 
     private var parsed: Double? { Double(number.replacingOccurrences(of: ",", with: ".")) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Edit number").font(DS.display(22, 800)).padding(.top, 24)
+            Text("Edit episode").font(DS.display(22, 800)).padding(.top, 24)
+            TextField("Name (empty = automatic)", text: $name).font(DS.body(16))
+                .padding(14).background(DS.surface, in: .rect(cornerRadius: DS.rCard))
             TextField("Number", text: $number).keyboardType(.decimalPad).font(DS.body(18))
                 .padding(14).background(DS.surface, in: .rect(cornerRadius: DS.rCard))
             Toggle(isOn: $isExtra) {
@@ -669,8 +680,103 @@ struct EditEpisodeSheet: View {
         guard let n = parsed else { return }
         busy = true; error = nil
         Task {
-            do { try await session.api.editEpisode(episode.id, number: n, isExtra: isExtra); done() }
+            // Send the name only when it was changed: an untouched online name must not become a hand-typed one.
+            let title = name.trimmingCharacters(in: .whitespaces)
+            do { try await session.api.editEpisode(episode.id, number: n, isExtra: isExtra, title: title == (episode.title ?? "") ? nil : title); done() }
             catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+
+/// Takes the names of the episodes from AniList, MyAnimeList or Crunchyroll; names typed by hand are kept.
+struct EpisodeNamesSheet: View {
+    let series: SeriesDTO
+    let title: String
+    let changed: () -> Void
+
+    @Environment(AppSession.self) private var session
+    @State private var crunchyroll = false
+    @State private var query = ""
+    @State private var results: [SourceSearchResult]?
+    @State private var seriesRef = ""
+    @State private var seasons: [String]?
+    @State private var busy = false
+    @State private var message: String?
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Episode names").font(DS.display(22, 800)).padding(.top, 24)
+                Text("Takes the names of the episodes from an online source. Names you typed yourself are kept.")
+                    .font(DS.body(13)).foregroundStyle(DS.textSecondary)
+                Button { fetch("anilist") } label: { Text("From AniList").frame(maxWidth: .infinity) }
+                    .buttonStyle(GhostButtonStyle()).disabled(busy || series.aniListId == nil)
+                Button { fetch("mal") } label: { Text("From MyAnimeList").frame(maxWidth: .infinity) }
+                    .buttonStyle(GhostButtonStyle()).disabled(busy || series.aniListId == nil)
+                if crunchyroll {
+                    Button { search() } label: { Text("From Crunchyroll").frame(maxWidth: .infinity) }
+                        .buttonStyle(GhostButtonStyle()).disabled(busy)
+                }
+                if let seasons {
+                    Text("Which season?").font(DS.body(13, 600)).padding(.top, 6)
+                    ForEach(seasons, id: \.self) { season in row(season) { fetch("crunchyroll", ref: seriesRef, season: season) } }
+                } else if let results {
+                    TextField("Search on Crunchyroll", text: $query).onSubmit { search() }.font(DS.body(16))
+                        .padding(.horizontal, 16).frame(height: 50).background(DS.surface, in: .rect(cornerRadius: 25))
+                    if results.isEmpty && !busy { Text("No results").font(DS.body(13)).foregroundStyle(DS.textTertiary) }
+                    ForEach(results) { r in row(r.title, detail: r.subtitle) { fetch("crunchyroll", ref: r.ref) } }
+                }
+                if busy { ProgressView().frame(maxWidth: .infinity) }
+                if let message { Text(message).font(DS.body(13)) }
+                if let error { Text(error).font(DS.body(13)).foregroundStyle(DS.pink) }
+            }
+            .padding(.horizontal, 20).padding(.bottom, 24)
+        }
+        .background(DS.background)
+        .presentationBackground(DS.background)
+        .presentationDragIndicator(.visible)
+        .task {
+            query = title
+            crunchyroll = (try? await session.api.providers())?.contains { $0.id == "crunchyroll" && $0.enabled } ?? false
+        }
+    }
+
+    private func row(_ text: String, detail: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text).font(DS.body(15, 600)).lineLimit(2)
+                if let detail { Text(detail).font(DS.body(12)).foregroundStyle(DS.textTertiary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 48).contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(busy)
+    }
+
+    private func search() {
+        busy = true; error = nil; message = nil; seasons = nil
+        Task {
+            do { results = try await session.api.search(source: "crunchyroll", query: query) }
+            catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+
+    private func fetch(_ source: String, ref: String? = nil, season: String? = nil) {
+        busy = true; error = nil; message = nil
+        Task {
+            do {
+                let r = try await session.api.episodeNames(seriesId: series.id, source: source, ref: ref, season: season)
+                if let options = r.seasons {
+                    seriesRef = ref ?? ""; seasons = options
+                } else {
+                    seasons = nil; results = nil
+                    message = String(localized: "Names updated: \(r.updated).")
+                    if !r.missing.isEmpty { message! += " " + String(localized: "No name found for: \(r.missing.map { String(format: "%g", $0) }.joined(separator: ", ")).") }
+                    changed()
+                }
+            } catch { self.error = error.localizedDescription }
             busy = false
         }
     }

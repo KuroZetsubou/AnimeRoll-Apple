@@ -220,6 +220,16 @@
           }
         }
       }
+    },
+    "Episode %@": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Episodio %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
