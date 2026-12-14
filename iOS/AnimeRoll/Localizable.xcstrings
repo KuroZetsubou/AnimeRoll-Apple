@@ -2461,6 +2461,26 @@
     },
     "••••••••": {
       "shouldTranslate": false
+    },
+    "Search the series title": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerca il titolo della serie"
+          }
+        }
+      }
+    },
+    "Queued": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In coda"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

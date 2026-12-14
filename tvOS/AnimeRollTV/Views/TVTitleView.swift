@@ -279,19 +279,34 @@ struct TVSourcesView: View {
     @State private var loading = false
     @State private var sent = 0
     @State private var error: String?
+    /// "source|ref" already waiting or downloading on the server.
+    @State private var queued = Set<String>()
+    /// Words used last time for this series, by source (no typing with the remote: they replace the title).
+    @State private var keywords: [String: String] = [:]
+
+    private var multiResults: Bool { provider.map { !$0.canListEpisodes } ?? false }
+    private func isQueued(_ ref: String) -> Bool { queued.contains("\(provider?.id ?? "")|\(ref)") }
+
+    private func pickRow(_ ref: String, title: String, detail: String? = nil) -> some View {
+        let done = isQueued(ref), on = !done && selection.contains(ref)
+        return Button { if on { selection.remove(ref) } else { selection.insert(ref) } } label: {
+            HStack {
+                Image(systemName: on || done ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(on ? DS.accent : DS.textTertiary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(DS.body(28))
+                    if let detail { Text(detail).font(DS.body(22)).foregroundStyle(DS.textTertiary) }
+                }
+                Spacer()
+                if done { Text("Queued").font(DS.body(22)).foregroundStyle(DS.textTertiary) }
+            }
+        }
+        .disabled(done)
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if sent > 0 {
-                    VStack(spacing: 20) {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 90)).foregroundStyle(DS.accent)
-                        Text("Sent \(sent) downloads to the server").font(DS.display(44, 700))
-                        Text("You'll find them in the Downloads queue.").font(DS.body(26)).foregroundStyle(DS.textSecondary)
-                        Button("Close") { dismiss() }
-                    }
-                    .frame(maxWidth: .infinity).padding(.top, 80)
-                } else {
                     Text("Find episodes").font(DS.display(52, 800))
                     Text(title).font(DS.body(26)).foregroundStyle(DS.textTertiary)
                     Text("1 · Source").font(DS.display(30, 700))
@@ -309,66 +324,69 @@ struct TVSourcesView: View {
                         HStack {
                             Text("3 · \(picked.title)").font(DS.display(30, 700)).lineLimit(1)
                             Spacer()
-                            Button("All") { selection = Set(episodes.map(\.ref)) }
+                            Button("All") { selection = Set(episodes.map(\.ref).filter { !isQueued($0) }) }
                             Button("None") { selection = [] }
                         }
-                        ForEach(episodes) { ep in
-                            Button { if selection.contains(ep.ref) { selection.remove(ep.ref) } else { selection.insert(ep.ref) } } label: {
-                                HStack {
-                                    Image(systemName: selection.contains(ep.ref) ? "checkmark.square.fill" : "square")
-                                        .foregroundStyle(selection.contains(ep.ref) ? DS.accent : DS.textTertiary)
-                                    Text(ep.title).font(DS.body(28))
-                                    Spacer()
-                                }
-                            }
-                        }
+                        ForEach(episodes) { ep in pickRow(ep.ref, title: ep.title) }
                         Button { Task { await send() } } label: { Label("Download to server (\(selection.count))", systemImage: "externaldrive.badge.plus") }
                             .disabled(selection.isEmpty)
                         if provider?.canSubtitles == true, seriesId != nil {
                             Button { Task { await refreshSubtitles() } } label: { Label("Update subtitles only (ASS)", systemImage: "captions.bubble") }
                             if let subtitleNote { Text(subtitleNote).font(DS.body(22)).foregroundStyle(DS.textSecondary) }
                         }
-                        Button("← Results") { self.picked = nil; episodes = [] }
+                        Button("← Results") { self.picked = nil; episodes = []; selection = [] }
                     } else {
                         Text("2 · Results").font(DS.display(30, 700))
                         if results.isEmpty && !loading { Text("No results.").font(DS.body(26)).foregroundStyle(DS.textTertiary) }
                         ForEach(results) { r in
-                            Button { Task { await open(r) } } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(r.title).font(DS.body(28, 600))
-                                    if let s = r.subtitle { Text(s).font(DS.body(22)).foregroundStyle(DS.textTertiary) }
+                            if multiResults {
+                                pickRow(r.ref, title: r.title, detail: r.subtitle)
+                            } else {
+                                Button { Task { await open(r) } } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(r.title).font(DS.body(28, 600))
+                                        if let s = r.subtitle { Text(s).font(DS.body(22)).foregroundStyle(DS.textTertiary) }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
+                        if multiResults, !results.isEmpty {
+                            Button { Task { await send() } } label: { Label("Download to server (\(selection.count))", systemImage: "externaldrive.badge.plus") }
+                                .disabled(selection.isEmpty)
+                        }
+                    }
+                    if sent > 0 {
+                        Label("Sent \(sent) downloads to the server", systemImage: "checkmark.circle.fill")
+                            .font(DS.body(26)).foregroundStyle(DS.accent)
                     }
                     if let error { Text(error).font(DS.body(24)).foregroundStyle(DS.pink) }
-                }
             }
             .padding(80)
         }
         .background(DS.background)
         .task {
+            keywords = (try? await session.api.searchKeywords(title: title, aniListId: aniListId)) ?? [:]
+            queued = ((try? await session.api.nasDownloads()) ?? []).pendingSourceKeys
             providers = (try? await session.api.providers()) ?? []
             provider = providers.first { $0.enabled && $0.canSearch }
         }
-        .task(id: provider?.id) { await search() }
+        .task(id: provider?.id) { selection = []; await search() }
     }
 
     private func search() async {
         picked = nil; episodes = []
         guard let provider else { results = []; return }
         loading = true; error = nil
-        results = ((try? await session.api.search(source: provider.id, query: title)) ?? []).prefix(15).map { $0 }
+        results = ((try? await session.api.search(source: provider.id, query: keywords[provider.id] ?? title)) ?? []).prefix(30).map { $0 }
         loading = false
     }
 
     private func open(_ r: SourceSearchResult) async {
         guard let provider else { return }
-        guard provider.canListEpisodes else { await send(items: [DownloadItem(sourceRef: r.ref, episodeNumber: nil)], aniList: r.aniListId); return }
         picked = r; loading = true
         episodes = (try? await session.api.sourceEpisodes(source: provider.id, ref: r.ref)) ?? []
-        selection = Set(episodes.map(\.ref)); loading = false
+        selection = Set(episodes.map(\.ref).filter { !isQueued($0) }); loading = false
     }
 
     private func refreshSubtitles() async {
@@ -381,6 +399,10 @@ struct TVSourcesView: View {
     }
 
     private func send() async {
+        guard picked != nil else {
+            await send(items: selection.map { DownloadItem(sourceRef: $0, episodeNumber: nil) }, aniList: nil)
+            return
+        }
         let items = episodes.filter { selection.contains($0.ref) }.map { DownloadItem(sourceRef: $0.ref, episodeNumber: $0.number) }
         await send(items: items, aniList: picked?.aniListId ?? episodes.first?.extra?["anilistId"].flatMap(Int.init))
     }
@@ -388,8 +410,10 @@ struct TVSourcesView: View {
     private func send(items: [DownloadItem], aniList: Int?) async {
         guard let provider, !items.isEmpty else { return }
         do {
-            _ = try await session.api.requestNASDownload(DownloadRequest(source: provider.id, seriesTitle: title, aniListId: aniListId ?? aniList, items: items))
-            sent = items.count
+            _ = try await session.api.requestNASDownload(DownloadRequest(source: provider.id, seriesTitle: title, aniListId: aniListId ?? aniList,
+                                                                         items: items, query: keywords[provider.id]))
+            queued.formUnion(items.map { "\(provider.id)|\($0.sourceRef)" })
+            sent += items.count; selection = []
         } catch { self.error = error.localizedDescription }
     }
 }

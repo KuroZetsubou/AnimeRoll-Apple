@@ -288,6 +288,12 @@ public final class APIClient: @unchecked Sendable {
     public func search(source: String, query: String) async throws -> [SourceSearchResult] {
         try await get("api/sources/\(source)/search", query: ["q": query])
     }
+    /// Words used last time to download this series, by source id.
+    public func searchKeywords(title: String, aniListId: Int?) async throws -> [String: String] {
+        var q = ["title": title]
+        if let aniListId { q["aniListId"] = String(aniListId) }
+        return try await get("api/sources/keywords", query: q)
+    }
     public func sourceEpisodes(source: String, ref: String) async throws -> [SourceEpisode] {
         try await get("api/sources/\(source)/episodes", query: ["ref": ref])
     }

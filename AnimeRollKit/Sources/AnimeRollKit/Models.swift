@@ -316,6 +316,13 @@ public struct DownloadJob: Codable, Hashable, Identifiable, Sendable {
     public var sourceLabel: String { source == "repair" ? String(localized: "Repair", bundle: .module) : source.capitalized }
 }
 
+public extension [DownloadJob] {
+    /// "source|ref" of what is still waiting or downloading on the server: it can't be queued twice.
+    var pendingSourceKeys: Set<String> {
+        Set(filter { [.queued, .running, .postProcessing, .paused].contains($0.status) }.map { "\($0.source)|\($0.sourceRef)" })
+    }
+}
+
 public struct DownloadItem: Codable, Sendable {
     public let sourceRef: String
     public let episodeNumber: Double?
@@ -330,11 +337,14 @@ public struct DownloadRequest: Codable, Sendable {
     public let seriesTitle: String
     public let aniListId: Int?
     public let items: [DownloadItem]
-    public init(source: String, seriesTitle: String, aniListId: Int?, items: [DownloadItem]) {
+    /// The words that were searched: the server remembers them for this series.
+    public let query: String?
+    public init(source: String, seriesTitle: String, aniListId: Int?, items: [DownloadItem], query: String? = nil) {
         self.source = source
         self.seriesTitle = seriesTitle
         self.aniListId = aniListId
         self.items = items
+        self.query = query
     }
 }
 

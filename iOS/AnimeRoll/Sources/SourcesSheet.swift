@@ -8,6 +8,7 @@ extension Notification.Name {
 
 /// "Find episodes", guided: 1 Fonte, 2 Cerca (or a link for download-only sources),
 /// 3 Risultati → pick the episodes → "Scarica sul server (n)". Streaming stays available per episode.
+/// The sheet stays open after sending, so more can be queued without starting over.
 struct SourcesSheet: View {
     let title: String
     let aniListId: Int?
@@ -30,28 +31,61 @@ struct SourcesSheet: View {
     @State private var manualRef = ""
     @State private var manualEpisode = ""
     @State private var sent = 0
+    @State private var sending = false
+    /// "source|ref" already waiting or downloading on the server.
+    @State private var queued = Set<String>()
+    /// Words used last time for this series, by source.
+    @State private var keywords: [String: String] = [:]
+    /// Words typed in this sheet, and the ones behind the results on screen.
+    @State private var typed: String?
+    @State private var searched: String?
     @State private var subtitleNote: String?
+    /// iPhone Duo: the system keeps a vertical strip at the trailing edge and Close belongs at its top.
+    @State private var sideStrip = false
 
     private var manual: Bool { provider.map { !$0.canSearch } ?? false }
-    private var count: Int { manual ? (refIsValid ? 1 : 0) : (picked == nil ? 0 : selection.count) }
+    /// Sources without episode lists: results are picked directly, also across several searches.
+    private var multiResults: Bool { provider.map { $0.canSearch && !$0.canListEpisodes } ?? false }
+    private var count: Int { manual ? (refIsValid ? 1 : 0) : selection.count }
 
     var body: some View {
-        ScrollView {
-            if sent > 0 { sentView } else { form }
+        // The stack is there for the iPhone Duo: its bar item is how Close gets into the side strip.
+        NavigationStack {
+            ScrollView { form }
+            .scrollDismissesKeyboard(.interactively)
+            .background(DS.background)
+            .safeAreaInset(edge: .bottom) { bottomBar }
+            .onGeometryChange(for: Bool.self, of: { $0.safeAreaInsets.trailing >= 48 && $0.safeAreaInsets.trailing > $0.safeAreaInsets.leading }) { sideStrip = $0 }
+            .toolbar(sideStrip ? .visible : .hidden, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                if sideStrip {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark") { dismiss() }.tint(.white)
+                    }
+                }
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .background(DS.background)
-        .safeAreaInset(edge: .bottom) { if sent == 0 { bottomBar } }
         .presentationBackground(DS.background)
         .presentationCornerRadius(DS.rSheet)
         .presentationDragIndicator(.visible)
         .task {
             query = title
-            providers = ((try? await session.api.providers()) ?? []).filter(\.enabled)
+            async let words = try? session.api.searchKeywords(title: title, aniListId: aniListId)
+            async let jobs = try? session.api.nasDownloads()
+            async let list = try? session.api.providers()
+            keywords = await words ?? [:]
+            queued = (await jobs ?? []).pendingSourceKeys
+            providers = (await list ?? []).filter(\.enabled)
             provider = providers.first
             if providers.isEmpty { error = String(localized: "No active source on the server.") }
         }
-        .task(id: provider?.id) { await search() }
+        .task(id: provider?.id) {
+            guard let provider else { return }
+            query = keywords[provider.id] ?? typed ?? title
+            selection = []; subtitleNote = nil
+            await search()
+        }
     }
 
     // MARK: Steps
@@ -64,10 +98,12 @@ struct SourcesSheet: View {
                     Text(title).font(DS.body(13)).foregroundStyle(DS.textTertiary).lineLimit(1)
                 }
                 Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.body.bold()).frame(width: 40, height: 40).background(DS.surface, in: .circle)
+                if !sideStrip {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.body.bold()).frame(width: 40, height: 40).background(DS.surface, in: .circle)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Close")
                 }
-                .buttonStyle(.plain).accessibilityLabel("Close")
             }
             .padding(.top, 20)
 
@@ -85,8 +121,12 @@ struct SourcesSheet: View {
                 field("Episode number (optional)", text: $manualEpisode, icon: "number").keyboardType(.decimalPad).padding(.top, 10)
             } else {
                 step(2, "Search")
-                field("Title to search", text: $query, icon: "magnifyingglass", pill: true)
+                field("Title to search", text: Binding(get: { query }, set: { query = $0; typed = $0 }), icon: "magnifyingglass", pill: true)
                     .submitLabel(.search).onSubmit { Task { await search() } }
+                if query != title {
+                    Button("Search the series title") { query = title; typed = title; Task { await search() } }
+                        .font(DS.body(13, 600)).tint(DS.accent).padding(.top, 8)
+                }
                 if let picked { episodesStep(picked) } else { resultsStep }
             }
             if let error { Text(error).font(DS.body(13)).foregroundStyle(DS.pink).padding(.top, 12) }
@@ -95,28 +135,63 @@ struct SourcesSheet: View {
     }
 
     @ViewBuilder private var resultsStep: some View {
-        step(3, "Results")
+        HStack {
+            step(3, "Results")
+            Spacer()
+            if multiResults, !selection.isEmpty {
+                Button("None") { selection = [] }.font(DS.body(14, 600)).tint(DS.accent).padding(.top, 8)
+            }
+        }
         if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
         else if results.isEmpty { Text("No results.").font(DS.body(14)).foregroundStyle(DS.textSecondary) }
         ForEach(results) { r in
-            Button { open(r) } label: {
-                HStack(spacing: 12) {
-                    if let p = r.posterUrl {
-                        RemoteImage(url: URL(string: p)).frame(width: 40, height: 58).clipShape(.rect(cornerRadius: 6))
+            if multiResults {
+                pickRow(r.ref, title: r.title, detail: r.subtitle)
+            } else {
+                Button { open(r) } label: {
+                    HStack(spacing: 12) {
+                        if let p = r.posterUrl {
+                            RemoteImage(url: URL(string: p)).frame(width: 40, height: 58).clipShape(.rect(cornerRadius: 6))
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(r.title).font(DS.body(15, 600)).lineLimit(2)
+                            if let s = r.subtitle { Text(s).font(DS.body(12)).foregroundStyle(DS.textTertiary).lineLimit(1) }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(DS.textTertiary)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(r.title).font(DS.body(15, 600)).lineLimit(2)
-                        if let s = r.subtitle { Text(s).font(DS.body(12)).foregroundStyle(DS.textTertiary).lineLimit(1) }
-                    }
-                    Spacer()
-                    Image(systemName: provider?.canListEpisodes == true ? "chevron.right" : "externaldrive.badge.plus")
-                        .foregroundStyle(DS.textTertiary)
+                    .frame(minHeight: 52).contentShape(.rect)
                 }
-                .frame(minHeight: 52).contentShape(.rect)
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Divider().overlay(DS.hairline)
         }
+    }
+
+    /// A row with a checkbox; what the server already has in its queue is shown and can't be picked again.
+    private func pickRow(_ ref: String, title: String, detail: String? = nil) -> some View {
+        let done = isQueued(ref)
+        let on = !done && selection.contains(ref)
+        return Button {
+            Haptics.tick()
+            if on { selection.remove(ref) } else { selection.insert(ref) }
+        } label: {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 6).fill(on || done ? DS.accent : .clear)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on || done ? DS.accent : DS.borderStrong, lineWidth: 1.5))
+                    .overlay { if on || done { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(DS.onAccent) } }
+                    .frame(width: 22, height: 22)
+                    .opacity(done ? 0.4 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(DS.body(15, 600)).lineLimit(detail == nil ? 1 : 3).multilineTextAlignment(.leading)
+                    if let detail { Text(detail).font(DS.body(12)).foregroundStyle(DS.textTertiary).lineLimit(1) }
+                }
+                Spacer()
+                if done { Text("Queued").font(DS.body(12)).foregroundStyle(DS.textTertiary) }
+            }
+            .frame(minHeight: 50).contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(done)
     }
 
     @ViewBuilder private func episodesStep(_ r: SourceSearchResult) -> some View {
@@ -124,29 +199,14 @@ struct SourcesSheet: View {
             stepBadge(3)
             Text(r.title).font(DS.body(15, 700)).lineLimit(1)
             Spacer()
-            Button("All") { selection = Set(episodes.map(\.ref)) }
+            Button("All") { selection = Set(episodes.map(\.ref).filter { !isQueued($0) }) }
             Button("None") { selection = [] }.padding(.leading, 10)
         }
         .font(DS.body(14, 600)).tint(DS.accent).padding(.top, 18).padding(.bottom, 4)
         if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
         ForEach(episodes) { ep in
-            let on = selection.contains(ep.ref)
             HStack(spacing: 12) {
-                Button {
-                    Haptics.tick()
-                    if on { selection.remove(ep.ref) } else { selection.insert(ep.ref) }
-                } label: {
-                    HStack(spacing: 12) {
-                        RoundedRectangle(cornerRadius: 6).fill(on ? DS.accent : .clear)
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? DS.accent : DS.borderStrong, lineWidth: 1.5))
-                            .overlay { if on { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(DS.onAccent) } }
-                            .frame(width: 22, height: 22)
-                        Text(ep.title).font(DS.body(15, 600)).lineLimit(1)
-                        Spacer()
-                    }
-                    .frame(minHeight: 50).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
+                pickRow(ep.ref, title: ep.title)
                 if provider?.canStream == true, onStream != nil {
                     Button { Task { await stream(ep) } } label: { Image(systemName: "play.circle").font(.title3) }
                         .buttonStyle(.plain).foregroundStyle(DS.textSecondary).accessibilityLabel("Watch now")
@@ -154,7 +214,7 @@ struct SourcesSheet: View {
             }
             Divider().overlay(DS.hairline)
         }
-        Button { withAnimation(DS.base) { picked = nil; episodes = [] } } label: {
+        Button { withAnimation(DS.base) { picked = nil; episodes = []; selection = [] } } label: {
             Label("Results", systemImage: "chevron.left").font(DS.body(14, 600))
         }
         .tint(DS.textSecondary).padding(.top, 12)
@@ -162,10 +222,22 @@ struct SourcesSheet: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
+            if sent > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.accent)
+                    Text("Sent \(sent) downloads to the server").font(DS.body(13))
+                    Spacer()
+                    Button("Go to Downloads") {
+                        dismiss()
+                        NotificationCenter.default.post(name: .showDownloads, object: nil)
+                    }
+                    .font(DS.body(13, 600)).tint(DS.accent)
+                }
+            }
             Button { Task { await send() } } label: {
                 Label("Download to server (\(count))", systemImage: "externaldrive.badge.plus")
             }
-            .buttonStyle(PrimaryButtonStyle()).disabled(count == 0).opacity(count == 0 ? 0.4 : 1)
+            .buttonStyle(PrimaryButtonStyle()).disabled(count == 0 || sending).opacity(count == 0 || sending ? 0.4 : 1)
             if !manual, provider?.canSubtitles == true, picked != nil, seriesId != nil {
                 Button { Task { await refreshSubtitles() } } label: { Label("Update subtitles only (ASS)", systemImage: "captions.bubble") }
                     .buttonStyle(PrimaryButtonStyle(prominent: false))
@@ -178,21 +250,6 @@ struct SourcesSheet: View {
         }
         .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
         .background(DS.background.opacity(0.96))
-    }
-
-    private var sentView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 48)).foregroundStyle(DS.accent).padding(.top, 48)
-            Text("Sent \(sent) downloads to the server").font(DS.display(20, 700))
-            Text("You'll find them in the Downloads queue.").font(DS.body(14)).foregroundStyle(DS.textSecondary)
-            Button("Go to Downloads") {
-                dismiss()
-                NotificationCenter.default.post(name: .showDownloads, object: nil)
-            }
-            .buttonStyle(PrimaryButtonStyle()).padding(.top, 8)
-            Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle(prominent: false))
-        }
-        .padding(.horizontal, 20)
     }
 
     // MARK: Pieces
@@ -229,27 +286,34 @@ struct SourcesSheet: View {
 
     // MARK: Actions
 
+    private func isQueued(_ ref: String) -> Bool { queued.contains("\(provider?.id ?? "")|\(ref)") }
+
     private func search() async {
         picked = nil; episodes = []
         guard let provider, provider.canSearch, !query.isEmpty else { results = []; return }
-        loading = true; error = nil
-        do { results = try await session.api.search(source: provider.id, query: query) }
-        catch { self.error = error.localizedDescription; results = [] }
+        let words = query
+        searched = words
+        if provider.canListEpisodes { selection = [] }
+        loading = true; error = nil; results = []
+        do {
+            let found = try await session.api.search(source: provider.id, query: words)
+            guard self.provider?.id == provider.id, searched == words else { return }
+            results = found
+        } catch {
+            guard self.provider?.id == provider.id, searched == words else { return }
+            self.error = error.localizedDescription
+        }
         loading = false
     }
 
     private func open(_ r: SourceSearchResult) {
         guard let provider else { return }
         Haptics.tick()
-        guard provider.canListEpisodes else {
-            Task { await send(items: [DownloadItem(sourceRef: r.ref, episodeNumber: nil)], aniList: r.aniListId) }
-            return
-        }
         withAnimation(DS.base) { picked = r }
         loading = true
         Task {
             episodes = (try? await session.api.sourceEpisodes(source: provider.id, ref: r.ref)) ?? []
-            selection = Set(episodes.map(\.ref))
+            selection = Set(episodes.map(\.ref).filter { !isQueued($0) })
             loading = false
         }
     }
@@ -268,19 +332,27 @@ struct SourcesSheet: View {
         if manual {
             let ep = Double(manualEpisode.replacingOccurrences(of: ",", with: "."))
             await send(items: [DownloadItem(sourceRef: manualRef.trimmingCharacters(in: .whitespaces), episodeNumber: ep)], aniList: nil)
-        } else {
+        } else if picked != nil {
             let items = selectedEpisodes.map { DownloadItem(sourceRef: $0.ref, episodeNumber: $0.number) }
             await send(items: items, aniList: picked?.aniListId ?? episodes.first?.extra?["anilistId"].flatMap(Int.init))
+        } else {
+            await send(items: selection.map { DownloadItem(sourceRef: $0, episodeNumber: nil) }, aniList: nil)
         }
     }
 
     private func send(items: [DownloadItem], aniList: Int?) async {
-        guard let provider, !items.isEmpty else { return }
+        guard let provider, !items.isEmpty, !sending else { return }
+        let words = provider.canSearch ? searched : nil
+        sending = true; error = nil
+        defer { sending = false }
         do {
             _ = try await session.api.requestNASDownload(DownloadRequest(source: provider.id, seriesTitle: title,
-                                                                         aniListId: aniListId ?? aniList, items: items))
+                                                                         aniListId: aniListId ?? aniList, items: items, query: words))
             Haptics.tick()
-            withAnimation(DS.base) { sent = items.count }
+            if let words { keywords[provider.id] = words }
+            queued.formUnion(items.map { "\(provider.id)|\($0.sourceRef)" })
+            withAnimation(DS.base) { sent += items.count; selection = [] }
+            manualRef = ""; manualEpisode = ""
         } catch { self.error = error.localizedDescription }
     }
 
