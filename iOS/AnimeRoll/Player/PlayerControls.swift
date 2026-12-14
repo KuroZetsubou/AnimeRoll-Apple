@@ -7,6 +7,7 @@ import SwiftUI
 struct PlayerSurface: UIViewRepresentable {
     let player: AVPlayer
     let pip: PiPHolder
+    let model: PlayerModel
 
     final class LayerView: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
@@ -18,7 +19,7 @@ struct PlayerSurface: UIViewRepresentable {
         v.backgroundColor = .black
         v.playerLayer.player = player
         v.playerLayer.videoGravity = .resizeAspect
-        pip.attach(v.playerLayer)
+        pip.attach(v.playerLayer, model: model)
         return v
     }
 
@@ -27,17 +28,24 @@ struct PlayerSurface: UIViewRepresentable {
     }
 }
 
-@MainActor @Observable final class PiPHolder {
+@MainActor @Observable final class PiPHolder: NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
+    @ObservationIgnored private weak var model: PlayerModel?
     @ObservationIgnored private var controller: AVPictureInPictureController?
     var available = false
 
-    func attach(_ layer: AVPlayerLayer) {
+    func attach(_ layer: AVPlayerLayer, model: PlayerModel) {
+        self.model = model
         guard AVPictureInPictureController.isPictureInPictureSupported(), controller == nil else { return }
         let c = AVPictureInPictureController(playerLayer: layer)
         c?.canStartPictureInPictureAutomaticallyFromInline = true
+        c?.delegate = self
         controller = c
         available = c != nil
     }
+
+    func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) { model?.setPictureInPicture(true) }
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) { model?.setPictureInPicture(false) }
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) { model?.setPictureInPicture(false) }
 
     func toggle() {
         guard let controller else { return }
@@ -64,6 +72,8 @@ struct PlayerControls: View {
     let model: PlayerModel
     let pip: PiPHolder
     let isEpisode: Bool
+    /// False on the iPhone Duo, where Close is a bar item in the side strip.
+    var showsClose = true
     let close: () -> Void
 
     @State private var visible = true
@@ -127,7 +137,7 @@ struct PlayerControls: View {
         VStack(spacing: 0) {
             // Top: close, title, PiP, AirPlay.
             HStack(alignment: .top, spacing: 8) {
-                roundButton("chevron.down", "Close", action: close)
+                if showsClose { roundButton("chevron.down", "Close", action: close) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title).font(DS.display(compact ? 16 : 22, 800)).lineLimit(1)
                     if !compact { Text(model.subtitle).font(DS.body(13)).foregroundStyle(DS.textSecondary).lineLimit(1) }
@@ -138,6 +148,7 @@ struct PlayerControls: View {
                 AirPlayButton().frame(width: 44, height: 44)
             }
             .padding(.leading, cutLeading ? insets.leading : 0)
+            .padding(.trailing, !showsClose && cutTrailing ? insets.trailing : 0) // clear of the Duo's camera
 
             Spacer()
 

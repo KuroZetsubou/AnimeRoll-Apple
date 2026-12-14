@@ -56,6 +56,43 @@ final class AssRenderer: @unchecked Sendable {
         }
     }
 
+    /// Draws the subtitles for `ms` straight onto an opaque BGRA frame (Picture in Picture).
+    /// Keep this on a renderer of its own: it moves the frame size and libass's "changed" state.
+    func blend(ms: Int64, intoBGRA pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int) {
+        queue.sync {
+            guard let renderer, let track, width > 0, height > 0 else { return }
+            if frame != (width, height) {
+                frame = (width, height)
+                ass_set_frame_size(renderer, Int32(width), Int32(height))
+                ass_set_storage_size(renderer, Int32(width), Int32(height))
+            }
+            var changed: Int32 = 0
+            var node = ass_render_frame(renderer, track, ms, &changed)
+            while let img = node?.pointee {
+                let r = Int(img.color >> 24), g = Int((img.color >> 16) & 0xFF), b = Int((img.color >> 8) & 0xFF)
+                let opacity = 255 - Int(img.color & 0xFF)
+                if let bitmap = img.bitmap, opacity > 0 {
+                    for y in 0..<Int(img.h) {
+                        let dy = Int(img.dst_y) + y
+                        guard dy >= 0, dy < height else { continue }
+                        for x in 0..<Int(img.w) {
+                            let dx = Int(img.dst_x) + x
+                            guard dx >= 0, dx < width else { continue }
+                            let a = Int(bitmap[y * Int(img.stride) + x]) * opacity / 255
+                            if a == 0 { continue }
+                            let i = dy * bytesPerRow + dx * 4
+                            let inv = 255 - a
+                            pixels[i] = UInt8((b * a + Int(pixels[i]) * inv) / 255)
+                            pixels[i + 1] = UInt8((g * a + Int(pixels[i + 1]) * inv) / 255)
+                            pixels[i + 2] = UInt8((r * a + Int(pixels[i + 2]) * inv) / 255)
+                        }
+                    }
+                }
+                node = img.next
+            }
+        }
+    }
+
     /// ASS_Image list (8-bit alpha masks with a color) → one premultiplied RGBA picture.
     private static func compose(_ first: UnsafeMutablePointer<ASS_Image>?, width: Int, height: Int) -> CGImage? {
         guard first != nil else { return nil }

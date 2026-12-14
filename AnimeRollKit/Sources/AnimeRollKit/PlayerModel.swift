@@ -62,6 +62,8 @@ public final class PlayerModel {
     public var error: String?
     /// Subtitles drawn by the app over the video (see SubtitleController).
     public let subtitles = SubtitleController()
+    @ObservationIgnored private var inPictureInPicture = false
+    @ObservationIgnored private var pipSubtitlesTask: Task<Void, Never>?
 
     @ObservationIgnored private let api: APIClient
     @ObservationIgnored private var series: SeriesDTO?
@@ -83,6 +85,7 @@ public final class PlayerModel {
         self.api = api
         player = AVPlayer()
         player.automaticallyWaitsToMinimizeStalling = true   // still protects against stalls while watching
+        subtitles.onChange = { [weak self] in self?.updatePiPSubtitles() }
     }
 
     /// Configure once at app launch, never on the way to playback: it blocks the main thread.
@@ -143,6 +146,27 @@ public final class PlayerModel {
         }
         log.info("TIMING url ready +\(self.elapsed, privacy: .public)")
         start(AVPlayerItem(url: url), resumeAt: resume)
+    }
+
+    /// Called by the player views: in Picture in Picture the subtitles have to be part of the video.
+    public func setPictureInPicture(_ active: Bool) {
+        inPictureInPicture = active
+        updatePiPSubtitles()
+    }
+
+    private func updatePiPSubtitles() {
+        pipSubtitlesTask?.cancel()
+        guard let item = player.currentItem else { return }
+        guard inPictureInPicture, let script = subtitles.burnInScript() else {
+            if item.videoComposition != nil { item.videoComposition = nil }
+            return
+        }
+        let offset = subtitles.offset
+        pipSubtitlesTask = Task { [weak self] in
+            let composition = await PiPSubtitles.composition(for: item.asset, script: script, offset: offset)
+            guard let self, !Task.isCancelled, self.inPictureInPicture, item === self.player.currentItem, let composition else { return }
+            item.videoComposition = composition
+        }
     }
 
     public func playNext() async {
@@ -235,6 +259,7 @@ public final class PlayerModel {
                         self.quickStartIfBuffered(item)
                         await Self.disableEmbeddedSubtitles(item)
                         await self.loadAudio(item)
+                        self.updatePiPSubtitles()
                     case .failed:
                         self.error = item.error?.localizedDescription ?? String(localized: "Cannot play the video.", bundle: .module)
                         self.isLoading = false
@@ -342,14 +367,25 @@ public final class PlayerModel {
         item.select(nil, in: group)
     }
 
+    /// Start-up only, and never over AirPlay. Later stalls are left to AVPlayer: forcing playback while an
+    /// AirPlay speaker (HomePod) is refilling its much longer buffer lets the video go on without sound.
     private func quickStartIfBuffered(_ item: AVPlayerItem) {
-        guard item === player.currentItem, item.status == .readyToPlay,
+        guard isLoading, !isOnAirPlay, item === player.currentItem, item.status == .readyToPlay,
               player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
         let now = item.currentTime()
         let ahead = item.loadedTimeRanges.map(\.timeRangeValue)
             .first { $0.containsTime(now) }
             .map { ($0.end - now).seconds } ?? 0
         if ahead >= Self.quickStartBuffer { player.playImmediately(atRate: 1) }
+    }
+
+    private var isOnAirPlay: Bool {
+        #if os(macOS)
+        player.isExternalPlaybackActive
+        #else
+        player.isExternalPlaybackActive
+            || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        #endif
     }
 
     private func loadPlaylist(seriesId: Int) async {

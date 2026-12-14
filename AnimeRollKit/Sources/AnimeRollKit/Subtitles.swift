@@ -179,6 +179,9 @@ public final class SubtitleController {
     @ObservationIgnored private var ass: AssRenderer?
     @ObservationIgnored private var assBusy = false
     @ObservationIgnored private var renderPixels = CGSize.zero
+    @ObservationIgnored private var assData: Data?
+    /// Called when what has to be drawn changes: track loaded or turned off, sync nudged.
+    @ObservationIgnored var onChange: (() -> Void)?
 
     @ObservationIgnored private var cues: [SubtitleCue] = []
     @ObservationIgnored private var longestCue = 0.0
@@ -215,6 +218,12 @@ public final class SubtitleController {
     /// Size in pixels of the area libass draws into (the picture), reported by the overlay.
     public func setRenderSize(_ size: CGSize) { renderPixels = size }
 
+    /// The loaded track as an ASS file, to draw it into the video (Picture in Picture); nil = nothing to draw.
+    func burnInScript() -> Data? {
+        if let assData { return assData }
+        return cues.isEmpty ? nil : PiPSubtitles.script(cues: cues)
+    }
+
     /// Called by the player ~20 times a second with the playback time.
     public func update(time: Double) {
         if let ass {
@@ -250,21 +259,24 @@ public final class SubtitleController {
     private func setOffset(_ value: Double) {
         offset = value
         if let seriesKey { UserDefaults.standard.set(value, forKey: seriesKey) }
+        onChange?()
     }
 
     private func apply(_ track: SubtitleInfo?) {
         loadTask?.cancel()
         selected = track
         cues = []; longestCue = 0; active = []
-        ass = nil; assImage = nil; usesAss = false; assBusy = false
-        guard let track else { return }
+        ass = nil; assData = nil; assImage = nil; usesAss = false; assBusy = false
+        guard let track else { onChange?(); return }
         if let cached = cache[track.url] { setCues(cached); return }
+        onChange?()   // nothing to draw while the new track downloads
         isLoading = true
         loadTask = Task { [weak self] in
             // ASS first (fonts embedded by the server); WebVTT when there is no ASS or libass can't read it.
-            if let assUrl = track.assUrl, let renderer = await Self.loadAss(assUrl) {
+            if let assUrl = track.assUrl, let (renderer, data) = await Self.loadAss(assUrl) {
                 guard let self, !Task.isCancelled, self.selected == track else { return }
-                self.ass = renderer; self.usesAss = true; self.isLoading = false
+                self.ass = renderer; self.assData = data; self.usesAss = true; self.isLoading = false
+                self.onChange?()
                 return
             }
             let parsed = await Self.download(track.url)
@@ -278,9 +290,10 @@ public final class SubtitleController {
     private func setCues(_ list: [SubtitleCue]) {
         cues = list
         longestCue = list.map { $0.end - $0.start }.max() ?? 0
+        onChange?()
     }
 
-    private nonisolated static func loadAss(_ url: URL) async -> AssRenderer? {
+    private nonisolated static func loadAss(_ url: URL) async -> (AssRenderer, Data)? {
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         if !url.isFileURL {
             let items = comps?.queryItems ?? []
@@ -288,7 +301,7 @@ public final class SubtitleController {
         }
         guard let target = comps?.url,
               let data = target.isFileURL ? try? Data(contentsOf: target) : try? await URLSession.shared.data(from: target).0 else { return nil }
-        return AssRenderer(data: data)
+        return AssRenderer(data: data).map { ($0, data) }
     }
 
     private nonisolated static func download(_ url: URL) async -> [SubtitleCue] {

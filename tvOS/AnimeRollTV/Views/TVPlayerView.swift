@@ -11,7 +11,7 @@ struct TVPlayerView: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if let model {
-                TVSystemPlayer(player: model.player, title: model.title, subtitle: model.subtitle,
+                TVSystemPlayer(model: model, title: model.title, subtitle: model.subtitle,
                                subtitles: model.subtitles, menuState: menuState(model.subtitles))
                     .ignoresSafeArea()
                 SubtitleOverlay(controller: model.subtitles, videoSize: model.videoSize).ignoresSafeArea()
@@ -45,15 +45,27 @@ struct TVPlayerView: View {
 /// AVPlayerViewController with a "Subtitles" menu in the native transport bar
 /// (tracks, off, sync nudge), reachable with the Siri Remote like Apple's own menus.
 struct TVSystemPlayer: UIViewControllerRepresentable {
-    let player: AVPlayer
+    let model: PlayerModel
+    private var player: AVPlayer { model.player }
     let title: String
     let subtitle: String
     let subtitles: SubtitleController
     let menuState: String
 
+    @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
+        let model: PlayerModel
+        init(model: PlayerModel) { self.model = model }
+        func playerViewControllerWillStartPictureInPicture(_ vc: AVPlayerViewController) { model.setPictureInPicture(true) }
+        func playerViewControllerDidStopPictureInPicture(_ vc: AVPlayerViewController) { model.setPictureInPicture(false) }
+        func playerViewController(_ vc: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) { model.setPictureInPicture(false) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = player
+        vc.delegate = context.coordinator
         return vc
     }
 

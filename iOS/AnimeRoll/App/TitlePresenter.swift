@@ -52,7 +52,9 @@ struct TitleSheetHost: ViewModifier {
                             .environment(\.openTitle, OpenTitleAction { show($0) })
                     }
                     .id(presented)
-                    .clipShape(.rect(cornerRadius: DS.rSheet))
+                    // At rest on the iPhone Duo the mask reaches past the edges: clipping would cut off the side strip
+                    // where the system draws Back.
+                    .clipShape(RoundedRectangle(cornerRadius: DS.rSheet).inset(by: sideInset >= 48 && drag == .zero ? -200 : 0))
                     .offset(x: max(0, drag.width), y: max(0, drag.height))
                     .simultaneousGesture(closeGesture)
                     .transition(.move(edge: .bottom))
@@ -62,19 +64,9 @@ struct TitleSheetHost: ViewModifier {
         }
         .background(Color.black.ignoresSafeArea())
         .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
-        .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.trailing }) { sideInset = $0; context?.backOnSide = $0 >= 48 }
-        // Back at the top of the vertical axis: right next to the strip the system keeps for tabs and status
-        // (views drawn inside that strip do not receive touches).
-        .overlay(alignment: .topTrailing) {
-            if presented != nil, sideInset >= 48 {
-                Button { Haptics.tick(); close() } label: {
-                    Image(systemName: "chevron.left").font(.title3.bold()).foregroundStyle(.white)
-                        .frame(width: 56, height: 56).glassCircle()
-                }
-                .accessibilityLabel("Back")
-                .padding(.top, 120).padding(.trailing, 12)
-                .transition(.opacity)
-            }
+        // One-sided inset only: a regular iPhone in landscape has the same one on both sides.
+        .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.trailing > $0.safeAreaInsets.leading ? $0.safeAreaInsets.trailing : 0 }) {
+            sideInset = $0; context?.backOnSide = $0 >= 48
         }
         .onReceive(NotificationCenter.default.publisher(for: .showDownloads)) { _ in close() }
     }

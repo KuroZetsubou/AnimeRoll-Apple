@@ -129,8 +129,19 @@ struct TitleDetailView: View {
         .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top <= 1 }) { _, top in
             sheet?.atTop = top
         }
+        // With Back in the side strip the empty top bar must not push the banner down.
+        .ignoresSafeArea(.container, edges: sheet?.backOnSide == true ? .top : [])
         .background(Theme.background)
-        .toolbar(sheet == nil ? .visible : .hidden, for: .navigationBar)
+        // iPhone Duo: a real bar item, so the system puts Back at the top of its vertical strip.
+        .toolbar(sheet == nil || sheet?.backOnSide == true ? .visible : .hidden, for: .navigationBar)
+        .toolbar {
+            if let sheet, sheet.backOnSide {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Back", systemImage: "chevron.left") { Haptics.tick(); sheet.close() }
+                        .tint(.white)
+                }
+            }
+        }
         .navigationTitle(inlineItem == nil ? "" : model.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load(session.api) }
@@ -222,7 +233,7 @@ struct TitleDetailView: View {
                 .overlay(DS.scrimBottom)
                 .clipped()
                 .overlay(alignment: .topLeading) {
-                    // On the iPhone Duo the sheet host draws Back on the side, in the column of the tabs.
+                    // On the iPhone Duo Back is a toolbar item instead, in the side strip.
                     if let sheet, !sheet.backOnSide {
                         Button { Haptics.tick(); sheet.close() } label: {
                             Image(systemName: "chevron.left").font(.body.bold()).foregroundStyle(.white)

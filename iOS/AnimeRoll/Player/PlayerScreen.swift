@@ -12,7 +12,10 @@ struct PlayerScreen: View {
     /// Opened from "schermo intero": one big video, ignoring the fold.
     var startFullScreen = false
     var body: some View {
-        PlayerScreenContent(item: item, startFullScreen: startFullScreen).trackingFoldPosture()
+        // The stack is there for the iPhone Duo: its bar item is how Close gets into the side strip.
+        NavigationStack { PlayerScreenContent(item: item, startFullScreen: startFullScreen) }
+            .statusBarHidden() // the stack doesn't pick it up from its content
+            .trackingFoldPosture()
     }
 }
 
@@ -29,6 +32,9 @@ private struct PlayerScreenContent: View {
     /// Full screen: one big video ignoring the fold; the half-open layouts are one tap away.
     @State private var fullScreen = false
 
+    /// iPhone Duo: the system keeps a vertical strip at the trailing edge and Close belongs at its top.
+    @State private var sideStrip = false
+
     private var isEpisode: Bool { if case .episode = item { true } else { false } }
 
     var body: some View {
@@ -43,6 +49,17 @@ private struct PlayerScreenContent: View {
             }
         }
         .animation(DS.base, value: fullScreen)
+        .onGeometryChange(for: Bool.self, of: { $0.safeAreaInsets.trailing >= 48 && $0.safeAreaInsets.trailing > $0.safeAreaInsets.leading }) { sideStrip = $0 }
+        .toolbar(sideStrip ? .visible : .hidden, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            // Tabletop keeps the close button of its lower half, which is already on the right.
+            if sideStrip, posture != .tabletop || fullScreen, model?.controlsVisible ?? true {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "chevron.down", action: close).tint(.white)
+                }
+            }
+        }
         .background(.black)
         .overlay { if let model { LoadingOverlay(model: model) } else { ProgressView().controlSize(.large).tint(.white) } }
         .statusBarHidden()
@@ -61,7 +78,7 @@ private struct PlayerScreenContent: View {
         VStack(spacing: 0) {
             ZStack {
                 if let model {
-                    SystemPlayer(player: model.player, showsControls: false)
+                    SystemPlayer(model: model, showsControls: false)
                     SubtitleOverlay(controller: model.subtitles, videoSize: model.videoSize)
                 }
             }
@@ -79,12 +96,12 @@ private struct PlayerScreenContent: View {
         HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 if let model {
-                    SystemPlayer(player: model.player)
+                    SystemPlayer(model: model)
                     SubtitleOverlay(controller: model.subtitles, videoSize: model.videoSize)
                     NextUpOverlay(model: model)
                 }
                 HStack {
-                    closeButton
+                    if !sideStrip { closeButton }
                     Spacer()
                     if let model { AudioMenu(model: model); SubtitleMenu(controller: model.subtitles) }
                     fullScreenButton(expand: true)
@@ -105,9 +122,9 @@ private struct PlayerScreenContent: View {
         return HStack(spacing: 0) {
             ZStack {
                 if let model {
-                    PlayerSurface(player: model.player, pip: pip).ignoresSafeArea()
+                    PlayerSurface(player: model.player, pip: pip, model: model).ignoresSafeArea()
                     SubtitleOverlay(controller: model.subtitles, videoSize: model.videoSize).ignoresSafeArea().allowsHitTesting(false)
-                    PlayerControls(model: model, pip: pip, isEpisode: isEpisode && !(wide && showEpisodes), close: close)
+                    PlayerControls(model: model, pip: pip, isEpisode: isEpisode && !(wide && showEpisodes), showsClose: !sideStrip, close: close)
                     // Outside the controls, which hide after 3 s: the countdown has to stay visible.
                     NextUpOverlay(model: model, countdownOnly: true)
                 }
@@ -258,7 +275,7 @@ struct InlinePlayer: View {
         ZStack(alignment: .topTrailing) {
             Color.black
             if let model {
-                SystemPlayer(player: model.player)
+                SystemPlayer(model: model)
                 SubtitleOverlay(controller: model.subtitles, videoSize: model.videoSize)
                 NextUpOverlay(model: model)
                 LoadingOverlay(model: model)
@@ -364,12 +381,24 @@ private struct EpisodePanel: View {
 
 /// AVPlayerViewController: native controls, PiP, AirPlay, subtitles picker.
 struct SystemPlayer: UIViewControllerRepresentable {
-    let player: AVPlayer
+    let model: PlayerModel
     var showsControls = true
+    private var player: AVPlayer { model.player }
+
+    @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
+        let model: PlayerModel
+        init(model: PlayerModel) { self.model = model }
+        func playerViewControllerWillStartPictureInPicture(_ vc: AVPlayerViewController) { model.setPictureInPicture(true) }
+        func playerViewControllerDidStopPictureInPicture(_ vc: AVPlayerViewController) { model.setPictureInPicture(false) }
+        func playerViewController(_ vc: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) { model.setPictureInPicture(false) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = player
+        vc.delegate = context.coordinator
         vc.allowsPictureInPicturePlayback = true
         vc.canStartPictureInPictureAutomaticallyFromInline = true
         vc.showsPlaybackControls = showsControls
