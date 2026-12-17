@@ -88,6 +88,12 @@ public struct AuthResponse: Codable, Sendable {
 public struct AuthStatus: Codable, Sendable {
     public let needsSetup: Bool
     public let registrationOpen: Bool
+    /// Whether this address accepts passkeys. Servers that do not report it are assumed to.
+    public let passkeys: Bool?
+    /// The server refuses changes (the demo server): the app tells the user instead of failing silently.
+    public let readOnly: Bool?
+    public var supportsPasskeys: Bool { passkeys ?? true }
+    public var isReadOnly: Bool { readOnly ?? false }
 }
 
 public struct AniListMedia: Codable, Hashable, Identifiable, Sendable {

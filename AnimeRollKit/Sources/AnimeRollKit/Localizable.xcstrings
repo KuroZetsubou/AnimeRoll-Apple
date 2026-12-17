@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "This account is read-only: changes are not saved.": {
+      "localizations": {
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo account è in sola lettura: le modifiche non vengono salvate."
+          }
+        }
+      }
+    },
     "Anime": {
       "localizations": {
         "it": {

@@ -30,7 +30,16 @@ struct SettingsView: View {
                 if let user = session.user {
                     group("Account") {
                         row("person", "User", value: user.username)
-                        row("server.rack", "Server", value: session.api.baseURL.host() ?? "")
+                        ServerSwitcher {
+                            HStack(spacing: 14) {
+                                Image(systemName: "server.rack").foregroundStyle(DS.textSecondary).frame(width: 24)
+                                Text("Server").font(DS.body(15, 500)).foregroundStyle(.white)
+                                Spacer()
+                                Text(session.api.baseURL.host() ?? "").font(DS.body(14)).foregroundStyle(DS.textTertiary).lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption.bold()).foregroundStyle(DS.textTertiary)
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 52).contentShape(.rect)
+                        }
                     }
                     group("Profile") {
                         HStack(spacing: 14) {

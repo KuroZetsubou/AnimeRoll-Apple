@@ -15,6 +15,15 @@ public final class AppSession {
         didSet { UserDefaults.standard.set(serverURLString, forKey: "serverURL") }
     }
 
+    /// Servers this device has signed in to (home server, test server…), each with its own saved login.
+    public private(set) var servers: [SavedServer]
+    public private(set) var activeServerID: UUID?
+
+    /// What the server at `serverURLString` reported (passkeys, read-only…); nil while unknown or unreachable.
+    public private(set) var serverStatus: AuthStatus?
+    /// Set when the server refuses a change because the account is read-only; shown once as an alert.
+    public var readOnlyError: String?
+
     public let api: APIClient
 
     public var isLoggedIn: Bool { user != nil }
@@ -22,7 +31,111 @@ public final class AppSession {
     public init() {
         let saved = UserDefaults.standard.string(forKey: "serverURL") ?? "https://"
         serverURLString = saved
-        api = APIClient(baseURL: URL(string: saved) ?? URL(string: "http://localhost:8080")!, token: Keychain.read("token"))
+        var list = UserDefaults.standard.data(forKey: Self.serversKey).flatMap { try? JSONDecoder().decode([SavedServer].self, from: $0) } ?? []
+        var active = UserDefaults.standard.string(forKey: Self.activeKey).flatMap(UUID.init(uuidString:))
+        // Upgrade from the single-server layout: the one saved login becomes the first entry of the list.
+        if list.isEmpty, let url = URL(string: saved), url.host != nil, let legacy = Keychain.read("token") {
+            let server = SavedServer(url: saved)
+            list = [server]; active = server.id
+            Keychain.write(Self.tokenKey(server.id), legacy); Keychain.delete("token")
+            if let user = UserDefaults.standard.data(forKey: Self.userKey) {
+                UserDefaults.standard.set(user, forKey: Self.userKeyFor(server.id)); UserDefaults.standard.removeObject(forKey: Self.userKey)
+            }
+        }
+        servers = list
+        let current = active.flatMap { id in list.contains { $0.id == id } ? id : nil }
+        activeServerID = current
+        api = APIClient(baseURL: URL(string: saved) ?? URL(string: "http://localhost:8080")!,
+                        token: current.flatMap { Keychain.read(Self.tokenKey($0)) })
+        persistServers()
+        api.onReadOnlyRefusal = { [weak self] message in Task { @MainActor in self?.readOnlyError = message } }
+    }
+
+    /// Asks the address typed on the sign-in screen who it is (passkeys? read-only?). Waits for typing to pause.
+    public func identifyServer() async {
+        serverStatus = nil
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled, let url = URL(string: serverURLString.trimmingCharacters(in: .whitespaces)),
+              url.scheme?.hasPrefix("http") == true, url.host != nil else { return }
+        let status = try? await APIClient(baseURL: url).status()
+        if !Task.isCancelled { serverStatus = status }
+    }
+
+    // MARK: - Saved servers
+
+    public struct SavedServer: Codable, Identifiable, Hashable, Sendable {
+        public var id = UUID()
+        public var url: String
+        public init(url: String) { self.url = url }
+        /// "nas.example.com" (with the port when it is not the default one).
+        public var title: String {
+            guard let u = URL(string: url), let host = u.host() else { return url }
+            return u.port.map { "\(host):\($0)" } ?? host
+        }
+    }
+
+    private static let serversKey = "servers", activeKey = "activeServer"
+    private static func tokenKey(_ id: UUID) -> String { "token.\(id.uuidString)" }
+    private static func userKeyFor(_ id: UUID) -> String { "cachedUser.\(id.uuidString)" }
+    private static func normalized(_ url: URL) -> String { url.absoluteString.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+
+    private func persistServers() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(servers), forKey: Self.serversKey)
+        UserDefaults.standard.set(activeServerID?.uuidString, forKey: Self.activeKey)
+    }
+
+    /// Makes `api.baseURL` the active server, adding it to the list the first time it is used.
+    private func activateCurrentServer() {
+        let key = Self.normalized(api.baseURL)
+        if let known = servers.first(where: { URL(string: $0.url).map(Self.normalized) == key }) {
+            activeServerID = known.id
+        } else {
+            let server = SavedServer(url: api.baseURL.absoluteString)
+            servers.append(server); activeServerID = server.id
+        }
+        persistServers()
+    }
+
+    /// Switches to another saved server and opens its saved login (or the sign-in screen when it has none).
+    public func switchServer(to id: UUID) async {
+        guard id != activeServerID, let server = servers.first(where: { $0.id == id }), let url = URL(string: server.url) else { return }
+        resetForServerChange()
+        activeServerID = id
+        persistServers()
+        serverURLString = server.url
+        api.baseURL = url
+        api.token = Keychain.read(Self.tokenKey(id))
+        isRestoring = true
+        await restore()
+    }
+
+    /// Shows the sign-in screen with an empty address to add a new server; the current login stays saved.
+    public func beginAddingServer() {
+        resetForServerChange()
+        activeServerID = nil
+        persistServers()
+        serverURLString = "https://"
+        api.token = nil
+    }
+
+    /// Forgets a server and its saved login; when it is the active one the app returns to the sign-in screen.
+    public func removeServer(_ id: UUID) {
+        Keychain.delete(Self.tokenKey(id))
+        UserDefaults.standard.removeObject(forKey: Self.userKeyFor(id))
+        servers.removeAll { $0.id == id }
+        if id == activeServerID {
+            resetForServerChange()
+            activeServerID = nil
+            api.token = nil
+        }
+        persistServers()
+    }
+
+    private func resetForServerChange() {
+        profilePicked = false
+        showProfilePicker = false
+        user = nil
+        isOffline = false
     }
 
     public func restore() async {
@@ -37,7 +150,7 @@ public final class AppSession {
         } catch APIError.http(let code, _) where code == 401 || code == 403 {
             logout()   // the server answered: the saved login is no longer valid
         } catch {
-            user = Self.cachedUser
+            user = cachedUser
             isOffline = user != nil
         }
     }
@@ -69,14 +182,16 @@ public final class AppSession {
     }
 
     private static let userKey = "cachedUser"
-    private static var cachedUser: UserDTO? {
-        UserDefaults.standard.data(forKey: userKey).flatMap { try? APIClient.decoder.decode(UserDTO.self, from: $0) }
+    private var cachedUser: UserDTO? {
+        guard let id = activeServerID else { return nil }
+        return UserDefaults.standard.data(forKey: Self.userKeyFor(id)).flatMap { try? APIClient.decoder.decode(UserDTO.self, from: $0) }
     }
 
     private func setUser(_ u: UserDTO?) {
         user = u
-        if let u, let data = try? APIClient.encoder.encode(u) { UserDefaults.standard.set(data, forKey: Self.userKey) }
-        else { UserDefaults.standard.removeObject(forKey: Self.userKey) }
+        guard let id = activeServerID else { return }
+        if let u, let data = try? APIClient.encoder.encode(u) { UserDefaults.standard.set(data, forKey: Self.userKeyFor(id)) }
+        else { UserDefaults.standard.removeObject(forKey: Self.userKeyFor(id)) }
     }
 
     public func applyServerURL() throws {
@@ -128,7 +243,10 @@ public final class AppSession {
 
     public func accept(_ auth: AuthResponse) {
         api.token = auth.accessToken
-        Keychain.write("token", auth.accessToken)
+        if activeServerID == nil || servers.first(where: { $0.id == activeServerID }).flatMap({ URL(string: $0.url) }).map(Self.normalized) != Self.normalized(api.baseURL) {
+            activateCurrentServer()
+        }
+        Keychain.write(Self.tokenKey(activeServerID!), auth.accessToken)
         setUser(auth.user)
         isOffline = false
     }
@@ -137,7 +255,7 @@ public final class AppSession {
         profilePicked = false
         showProfilePicker = false
         api.token = nil
-        Keychain.delete("token")
+        if let id = activeServerID { Keychain.delete(Self.tokenKey(id)) }
         setUser(nil)
         isOffline = false
     }

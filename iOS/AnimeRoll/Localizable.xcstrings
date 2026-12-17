@@ -2613,6 +2613,76 @@
           }
         }
       }
+    },
+    "Add server…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi server…"
+          }
+        }
+      }
+    },
+    "Forget this server" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimentica questo server"
+          }
+        }
+      }
+    },
+    "Saved servers" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server salvati"
+          }
+        }
+      }
+    },
+    "Server found · passkeys available" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server trovato · passkey disponibili"
+          }
+        }
+      }
+    },
+    "Server found · passkeys not available" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server trovato · passkey non disponibili"
+          }
+        }
+      }
+    },
+    "· read-only" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· sola lettura"
+          }
+        }
+      }
+    },
+    "Read-only account" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account in sola lettura"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

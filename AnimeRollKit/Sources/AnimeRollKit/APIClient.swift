@@ -12,6 +12,7 @@ public enum APIError: LocalizedError {
         case .invalidServerURL: String(localized: "Invalid server address.", bundle: .module)
         case .wrongPasscode: String(localized: "Wrong passcode.", bundle: .module)
         case .http(401, _): String(localized: "Invalid credentials.", bundle: .module)
+        case .http(403, let msg): msg ?? String(localized: "This account is read-only: changes are not saved.", bundle: .module)
         case .http(409, let msg): msg ?? String(localized: "Conflict.", bundle: .module)
         case .http(let code, let msg): msg ?? String(localized: "Server error (\(code)).", bundle: .module)
         }
@@ -22,6 +23,8 @@ public enum APIError: LocalizedError {
 public final class APIClient: @unchecked Sendable {
     public var baseURL: URL
     public var token: String?
+    /// Called when the server refuses a change because the account (or server) is read-only.
+    public var onReadOnlyRefusal: (@Sendable (String) -> Void)?
     private let session: URLSession
 
     public static let decoder: JSONDecoder = {
@@ -92,6 +95,7 @@ public final class APIClient: @unchecked Sendable {
         guard (200..<300).contains(code) else {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]).flatMap { $0["error"] as? String ?? $0["detail"] as? String ?? $0["title"] as? String }
             if code == 401 && auth { throw APIError.notLoggedIn }
+            if code == 403 && auth && method != "GET" { onReadOnlyRefusal?(APIError.http(code, msg).localizedDescription) }
             throw APIError.http(code, msg)
         }
         return data

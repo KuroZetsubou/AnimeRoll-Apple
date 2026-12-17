@@ -227,7 +227,7 @@ struct TVSettingsView: View {
                 if let u = session.user {
                     TVGroup(title: "Account") {
                         TVRow(icon: "person", label: "User", value: u.username)
-                        TVRow(icon: "server.rack", label: "Server", value: session.api.baseURL.host() ?? "")
+                        ServerSwitcher { TVRow(icon: "server.rack", label: "Server", value: (session.api.baseURL.host() ?? "") + "  ⌄") }
                     }
                     TVProfileGroups(user: u)
                     TVTrackerGroup()

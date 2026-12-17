@@ -10,6 +10,7 @@ struct AnimeRollApp: App {
         WindowGroup {
             RootView()
                 .modifier(OfflineErrorAlert())
+                .readOnlyAlert()
                 .environment(session)
                 .environment(OfflineDownloads.shared)
                 .preferredColorScheme(.dark)

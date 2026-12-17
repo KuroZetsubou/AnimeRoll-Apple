@@ -21,6 +21,7 @@ struct AnimeRollTVApp: App {
                 }
             }
             .modifier(OfflineErrorAlert())
+            .readOnlyAlert()
             .preferredColorScheme(.dark)
             .tint(DS.accent)
             .environment(session)
@@ -74,11 +75,17 @@ struct TVLoginView: View {
             }
             VStack(spacing: 24) {
                 TextField("Server address (https://…)", text: $session.serverURLString).keyboardType(.URL)
+                if !session.servers.isEmpty {
+                    ServerSwitcher { Label("Saved servers", systemImage: "server.rack") }
+                }
+                ServerStatusLine()
                 TextField("Username", text: $username).textContentType(.username)
                 SecureField("Password", text: $password).textContentType(.password)
                 Button("Sign in") { run { try await session.login(username: username, password: password) } }
                     .disabled(username.isEmpty || password.isEmpty || busy)
-                Button("Sign in with passkey (iPhone)") { run { try await session.loginWithPasskey(username: username) } }
+                if session.serverStatus?.supportsPasskeys ?? true {
+                    Button("Sign in with passkey (iPhone)") { run { try await session.loginWithPasskey(username: username) } }
+                }
                 if !offline.items.isEmpty {
                     Button("Watch offline downloads") { session.continueOffline() }
                 }
@@ -88,6 +95,7 @@ struct TVLoginView: View {
         }
         .padding(80)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: session.serverURLString) { await session.identifyServer() }
         .background(LinearGradient(colors: [Color(hex: 0x4A1F0C), DS.background, DS.background], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
     }
 

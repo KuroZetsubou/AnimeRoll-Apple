@@ -24,7 +24,12 @@ struct LoginView: View {
                     LoginField(label: "Server address", icon: "server.rack") {
                         TextField("https://…", text: $session.serverURLString)
                             .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        if !session.servers.isEmpty {
+                            ServerSwitcher { Image(systemName: "chevron.up.chevron.down").foregroundStyle(DS.textSecondary).frame(width: 32, height: 44) }
+                                .accessibilityLabel("Saved servers")
+                        }
                     }
+                    ServerStatusLine().padding(.top, -6)
                     LoginField(label: "Username", icon: "person") {
                         TextField("", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
@@ -47,12 +52,14 @@ struct LoginView: View {
                     .disabled(username.isEmpty || password.isEmpty || busy)
                     .opacity(username.isEmpty || password.isEmpty ? 0.5 : 1)
 
-                    Button {
-                        run { try await session.loginWithPasskey(username: username.isEmpty ? nil : username) }
-                    } label: {
-                        Label("Sign in with passkey", systemImage: "person.badge.key.fill")
+                    if session.serverStatus?.supportsPasskeys ?? true {
+                        Button {
+                            run { try await session.loginWithPasskey(username: username.isEmpty ? nil : username) }
+                        } label: {
+                            Label("Sign in with passkey", systemImage: "person.badge.key.fill")
+                        }
+                        .buttonStyle(PrimaryButtonStyle(prominent: false)).disabled(busy)
                     }
-                    .buttonStyle(PrimaryButtonStyle(prominent: false)).disabled(busy)
 
                     if !offline.items.isEmpty {
                         Button { session.continueOffline() } label: { Label("Watch offline downloads", systemImage: "arrow.down.circle") }
@@ -68,6 +75,7 @@ struct LoginView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .task(id: session.serverURLString) { await session.identifyServer() }
         .background(LinearGradient(colors: [Color(hex: 0x4A1F0C), DS.background, DS.background], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
     }
 
