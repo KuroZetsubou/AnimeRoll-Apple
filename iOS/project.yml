@@ -3,7 +3,7 @@ name: AnimeRoll
 options:
   developmentLanguage: en
   xcodeVersion: "27.2"   # built with Xcode 27.2 (iOS/tvOS 27.2 SDK); deployment target stays 18.0
-  bundleIdPrefix: com.kurozetsubou.animeroll
+  bundleIdPrefix: com.kurocava.animeroll
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
@@ -34,7 +34,7 @@ targets:
         com.apple.developer.associated-domains: ["webcredentials:anime.example.com"]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.kurozetsubou.animeroll
+        PRODUCT_BUNDLE_IDENTIFIER: com.kurocava.animeroll
         TARGETED_DEVICE_FAMILY: "1,2"          # iPhone (incl. iPhone Duo) + iPad
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

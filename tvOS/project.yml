@@ -3,7 +3,7 @@ name: AnimeRollTV
 options:
   developmentLanguage: en
   xcodeVersion: "27.2"   # built with Xcode 27.2 (iOS/tvOS 27.2 SDK); deployment target stays 18.0
-  bundleIdPrefix: com.kurozetsubou.animeroll
+  bundleIdPrefix: com.kurocava.animeroll
   deploymentTarget:
     tvOS: "18.0"
 settings:
@@ -33,7 +33,7 @@ targets:
         com.apple.developer.associated-domains: ["webcredentials:anime.example.com"]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.kurozetsubou.animeroll.tv
+        PRODUCT_BUNDLE_IDENTIFIER: com.kurocava.animeroll.tv
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

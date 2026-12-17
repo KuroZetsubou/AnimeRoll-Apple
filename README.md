@@ -22,7 +22,7 @@ cd tvOS && xcodegen generate && open AnimeRollTV.xcodeproj
 Before running on a device:
 
 1. Set your own `DEVELOPMENT_TEAM` in `project.yml`, and change `PRODUCT_BUNDLE_IDENTIFIER` /
-   `bundleIdPrefix` if you do not want the default `com.kurozetsubou.animeroll`.
+   `bundleIdPrefix` if you do not want the default `com.kurocava.animeroll`.
 2. A free "Personal Team" can sign and run the app, but Apple does not allow *Associated Domains* on
    personal teams, so passkeys are not available there: sign in with username and password.
 3. **Passkeys** (paid developer account): in `project.yml`, under `entitlements › properties`, set

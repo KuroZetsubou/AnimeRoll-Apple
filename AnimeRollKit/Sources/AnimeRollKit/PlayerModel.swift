@@ -76,7 +76,7 @@ public final class PlayerModel {
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var countdown: Task<Void, Never>?
     @ObservationIgnored private var startedAt = ContinuousClock.now
-    @ObservationIgnored private let log = Logger(subsystem: "com.kurozetsubou.animeroll", category: "player")
+    @ObservationIgnored private let log = Logger(subsystem: "com.kurocava.animeroll", category: "player")
 
     /// Seconds buffered ahead that are enough to start without waiting for AVPlayer's own estimate.
     private static let quickStartBuffer = 3.0
