@@ -7,13 +7,15 @@ options:
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
 settings:
   base:
     SWIFT_EMIT_LOC_STRINGS: YES
     MARKETING_VERSION: "0.6.0"
     CURRENT_PROJECT_VERSION: "3"
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: ""          # set your Apple Team ID
 packages:
   AnimeRollKit:
     path: ../AnimeRollKit
@@ -30,8 +32,9 @@ targets:
       # Passkeys need a paid developer account: add, under `properties:`,
       #   com.apple.developer.associated-domains: ["webcredentials:YOUR-SERVER-DOMAIN"]
       # then run `xcodegen generate` again. See README.
+      # The domain comes from Config.xcconfig (default: example); put yours in the git-ignored Local.xcconfig.
       properties:
-        com.apple.developer.associated-domains: ["webcredentials:anime.example.com"]
+        com.apple.developer.associated-domains: ["webcredentials:$(ASSOCIATED_DOMAIN)"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kurocava.animeroll
@@ -45,6 +48,7 @@ targets:
       path: AnimeRoll/Info.plist
       properties:
         CFBundleDisplayName: AnimeRoll
+        ITSAppUsesNonExemptEncryption: false   # only Apple OS encryption (HTTPS, Keychain, passkeys)
         UIFileSharingEnabled: true           # episodes saved offline appear in the Files app
         LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes: [audio, fetch]

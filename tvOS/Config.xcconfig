@@ -1,0 +1,6 @@
+// Defaults committed to git. Real values (server domain, Apple Team ID) go in Local.xcconfig, which is git-ignored:
+//   ASSOCIATED_DOMAIN = your-server.example.com
+//   DEVELOPMENT_TEAM = ABCDE12345
+ASSOCIATED_DOMAIN = anime.example.com
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"

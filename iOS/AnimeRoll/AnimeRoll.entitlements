@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>webcredentials:anime.example.com</string>
+		<string>webcredentials:$(ASSOCIATED_DOMAIN)</string>
 	</array>
 </dict>
 </plist>
