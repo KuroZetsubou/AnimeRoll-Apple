@@ -74,6 +74,9 @@ public final class PlayerModel {
     @ObservationIgnored private var reporting = false
     @ObservationIgnored private var kvo: [NSKeyValueObservation] = []
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    /// Plain MP4 to fall back on when the HLS stream of the current episode can't be played.
+    @ObservationIgnored private var fallbackURL: URL?
+    @ObservationIgnored private var diagnosticObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var countdown: Task<Void, Never>?
     @ObservationIgnored private var startedAt = ContinuousClock.now
     @ObservationIgnored private let log = Logger(subsystem: "com.kurocava.animeroll", category: "player")
@@ -90,7 +93,11 @@ public final class PlayerModel {
 
     /// Configure once at app launch, never on the way to playback: it blocks the main thread.
     public nonisolated static func configureAudioSession() {
-        #if !os(macOS)
+        #if os(iOS)
+        // Long-form video: the route sharing policy Apple asks of video apps that play over AirPlay.
+        do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo) }
+        catch { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
+        #elseif !os(macOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         #endif
     }
@@ -121,6 +128,7 @@ public final class PlayerModel {
         subtitle = String(localized: "Episode \(ep.numberLabel)", bundle: .module) + (ep.title.map { " · \($0)" } ?? "")
         nextEpisode = playlistEpisodes.first { $0.number > ep.number }
 
+        fallbackURL = nil
         var resume = ep.completed ? nil : ep.positionSeconds
         let url: URL
         if let local = OfflineDownloads.shared.localURL(for: ep.id) {
@@ -139,7 +147,8 @@ public final class PlayerModel {
         } else {
             do {
                 let info = try await api.stream(episodeId: ep.id)
-                url = info.url
+                url = info.hlsUrl ?? info.url
+                fallbackURL = info.hlsUrl == nil ? nil : info.url
                 resume = info.resumeAt ?? resume
                 subtitles.setTracks(info.subtitles ?? [], seriesId: series?.id)
             } catch { self.error = error.localizedDescription; isLoading = false; return }
@@ -222,6 +231,8 @@ public final class PlayerModel {
         cancelAutoNext()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
+        diagnosticObservers.forEach(NotificationCenter.default.removeObserver)
+        diagnosticObservers = []
         player.pause()
         await report(force: true)
         if let timeObserver { player.removeTimeObserver(timeObserver) }
@@ -261,6 +272,14 @@ public final class PlayerModel {
                         await self.loadAudio(item)
                         self.updatePiPSubtitles()
                     case .failed:
+                        if let url = self.fallbackURL, item === self.player.currentItem {
+                            self.log.notice("HLS failed, using the MP4: \(item.error?.localizedDescription ?? "-", privacy: .public)")
+                            self.fallbackURL = nil
+                            let position = self.player.currentTime().seconds
+                            let saved = self.currentEpisode.flatMap { $0.completed ? nil : $0.positionSeconds }
+                            self.start(AVPlayerItem(url: url), resumeAt: position.isFinite && position > 5 ? position : saved)
+                            return
+                        }
                         self.error = item.error?.localizedDescription ?? String(localized: "Cannot play the video.", bundle: .module)
                         self.isLoading = false
                     default: break
@@ -279,6 +298,7 @@ public final class PlayerModel {
             },
             player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
                 Task { @MainActor in
+                    self?.logState("status \(player.timeControlStatus.rawValue)")
                     guard let self, player.timeControlStatus == .playing, self.isLoading else { return }
                     self.isLoading = false
                     self.log.info("TIMING playing +\(self.elapsed, privacy: .public)")
@@ -398,6 +418,7 @@ public final class PlayerModel {
 
     private func observe() {
         guard timeObserver == nil else { return }
+        observeForDiagnostics()
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -405,6 +426,35 @@ public final class PlayerModel {
         subtitleObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.subtitles.update(time: time.seconds) }
         }
+    }
+
+    /// Writes to the log (Console.app, subsystem com.kurocava.animeroll) what happens to the audio
+    /// while playing: needed to find why AirPlay speakers go silent.
+    private func observeForDiagnostics() {
+        var names: [Notification.Name] = [.AVPlayerItemPlaybackStalled, .AVPlayerItemFailedToPlayToEndTime, .AVPlayerItemNewErrorLogEntry]
+        #if !os(macOS)
+        names += [AVAudioSession.routeChangeNotification, AVAudioSession.interruptionNotification,
+                  AVAudioSession.mediaServicesWereResetNotification]
+        #endif
+        diagnosticObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let info = note.userInfo.map { String(describing: $0) } ?? ""
+                MainActor.assumeIsolated { self?.logState("\(name.rawValue) \(info)") }
+            }
+        }
+        #if !os(macOS)
+        logState("session policy=\(AVAudioSession.sharedInstance().routeSharingPolicy.rawValue)")
+        #endif
+    }
+
+    private func logState(_ event: String) {
+        #if os(macOS)
+        let route = ""
+        #else
+        let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+        #endif
+        let audio = player.currentItem?.tracks.filter { $0.assetTrack?.mediaType == .audio }.map(\.isEnabled) ?? []
+        log.notice("AUDIO \(event, privacy: .public) | t=\(self.player.currentTime().seconds, privacy: .public) rate=\(self.player.rate, privacy: .public) wait=\(self.player.reasonForWaitingToPlay?.rawValue ?? "-", privacy: .public) muted=\(self.player.isMuted, privacy: .public) tracks=\(audio, privacy: .public) route=\(route, privacy: .public)")
     }
 
     private func tick() {

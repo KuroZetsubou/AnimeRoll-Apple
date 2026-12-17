@@ -216,6 +216,8 @@ public struct StreamInfo: Codable, Sendable {
     public let resumeAt: Double?
     /// WebVTT tracks next to the episode (nil from servers older than sidecar subtitles).
     public let subtitles: [SubtitleInfo]?
+    /// The same episode as HLS (nil from older servers). Preferred: AirPlay loses the audio on the plain MP4.
+    public let hlsUrl: URL?
 }
 
 public struct ProviderInfo: Codable, Hashable, Identifiable, Sendable {
