@@ -3,6 +3,14 @@
 #
 # The .ipa files are not signed: install them with a sideloading tool (AltStore, Sideloadly, ...)
 # that signs them with your own Apple account, or build from source with Xcode.
+#
+# Push to main  -> also a signed iOS build uploaded to App Store Connect (TestFlight / new release),
+#                  job "app-store". It needs these repository secrets, otherwise it is skipped:
+#                    ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key (role Admin: cloud signing needs it)
+#                    ASC_KEY_P8                  contents of the AuthKey_XXXX.p8 file
+#                    APPLE_TEAM_ID               Apple Developer Team ID
+#                    ASSOCIATED_DOMAIN           (optional) server host for passkeys, replaces anime.example.com
+#                  Signing is cloud-managed by Xcode through the API key: no certificate to store.
 name: Release
 
 on:
@@ -82,3 +90,68 @@ jobs:
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes --notes "$note" --title "AnimeRoll Apple $TAG" "${pre[@]}"
             gh release upload "$TAG" "${files[@]}" --clobber
           fi
+
+  app-store:
+    # Signed build for App Store Connect. Runs on every push to main, in parallel with the unsigned release.
+    if: github.ref_type == 'branch'
+    runs-on: xcode-27
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASSOCIATED_DOMAIN: ${{ secrets.ASSOCIATED_DOMAIN }}
+    steps:
+      - name: Secrets present?
+        id: check
+        run: |
+          if [[ -z "$ASC_KEY_ID" || -z "$ASC_ISSUER_ID" || -z "$ASC_KEY_P8" || -z "$TEAM_ID" ]]; then
+            echo "::warning::App Store Connect secrets are not set: build not uploaded."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.check.outputs.go == 'true'
+
+      - name: Newest Xcode
+        if: steps.check.outputs.go == 'true'
+        run: |
+          xc=$(ls -d /Applications/Xcode_[0-9]*.app | grep -E '/Xcode_[0-9.]+\.app$' | sort -V | tail -1)
+          sudo xcode-select -s "$xc"
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Archive, sign and upload
+        if: steps.check.outputs.go == 'true'
+        run: |
+          set -eo pipefail
+          key="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_KEY_P8" > "$key"
+          trap 'rm -f "$key"' EXIT
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+
+          [[ -n "$ASSOCIATED_DOMAIN" ]] && sed -i '' "s|anime.example.com|${ASSOCIATED_DOMAIN}|" iOS/AnimeRoll/AnimeRoll.entitlements
+          (cd iOS && xcodegen generate -q)
+
+          xcodebuild archive -project iOS/AnimeRoll.xcodeproj -scheme AnimeRoll -configuration Release \
+            -destination "generic/platform=iOS" -archivePath build/AnimeRoll.xcarchive \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" "${auth[@]}" | tail -20
+
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+
+          # destination=upload: the export step sends the build to App Store Connect
+          xcodebuild -exportArchive -archivePath build/AnimeRoll.xcarchive \
+            -exportOptionsPlist build/ExportOptions.plist -exportPath build/export "${auth[@]}"
