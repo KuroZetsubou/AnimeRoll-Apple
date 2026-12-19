@@ -290,6 +290,9 @@ struct TVSourcesView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var subtitleNote: String?
+    @State private var subSeason: String?
+    @State private var subTarget: Int?
+    @State private var libEpisodes: [EpisodeDTO] = []
     @State private var providers: [ProviderInfo] = []
     @State private var provider: ProviderInfo?
     @State private var results: [SourceSearchResult] = []
@@ -347,7 +350,26 @@ struct TVSourcesView: View {
                             Button("All") { selection = Set(episodes.map(\.ref).filter { !isQueued($0) }) }
                             Button("None") { selection = [] }
                         }
-                        ForEach(episodes) { ep in pickRow(ep.ref, title: ep.title) }
+                        if provider?.canSubtitles == true, seriesId != nil {
+                            if sourceSeasons.count > 1 {
+                                Picker("Season of the source", selection: $subSeason) {
+                                    Text("All seasons").tag(String?.none)
+                                    ForEach(sourceSeasons, id: \.self) { Text($0).tag(String?.some($0)) }
+                                }
+                            }
+                            Picker("Single episode: apply subtitles to", selection: $subTarget) {
+                                Text("— none —").tag(Int?.none)
+                                ForEach(libEpisodes) { Text("Episode \(String(format: "%g", $0.number))").tag(Int?.some($0.id)) }
+                            }
+                        }
+                        ForEach(visibleEpisodes) { ep in
+                            HStack {
+                                pickRow(ep.ref, title: ep.title)
+                                if provider?.canSubtitles == true, subTarget != nil {
+                                    Button { Task { await refreshOne(ep) } } label: { Image(systemName: "captions.bubble") }
+                                }
+                            }
+                        }
                         Button { Task { await send() } } label: { Label("Download to server (\(selection.count))", systemImage: "externaldrive.badge.plus") }
                             .disabled(selection.isEmpty)
                         if provider?.canSubtitles == true, seriesId != nil {
@@ -405,15 +427,45 @@ struct TVSourcesView: View {
     private func open(_ r: SourceSearchResult) async {
         guard let provider else { return }
         picked = r; loading = true
+        subSeason = nil; subTarget = nil; subtitleNote = nil
+        await loadLibraryEpisodes()
         episodes = (try? await session.api.sourceEpisodes(source: provider.id, ref: r.ref)) ?? []
         selection = Set(episodes.map(\.ref).filter { !isQueued($0) }); loading = false
     }
 
-    private func refreshSubtitles() async {
-        guard let provider, let picked, let seriesId else { return }
+    /// Seasons of the source's series (Crunchyroll lists them all together): the subtitles must come from the matching one.
+    private var sourceSeasons: [String] {
+        var seen = Set<String>()
+        return episodes.compactMap { $0.extra?["season"] }.filter { seen.insert($0).inserted }
+    }
+    private var visibleEpisodes: [SourceEpisode] {
+        guard provider?.canSubtitles == true, seriesId != nil, let subSeason else { return episodes }
+        return episodes.filter { $0.extra?["season"] == subSeason }
+    }
+
+    private func refreshOne(_ ep: SourceEpisode) async {
+        guard let provider, let picked, let seriesId, let subTarget else { return }
         subtitleNote = String(localized: "Sending…")
         do {
-            let r = try await session.api.refreshSubtitles(seriesId: seriesId, source: provider.id, seriesRef: picked.ref)
+            _ = try await session.api.refreshSubtitles(seriesId: seriesId, source: provider.id, seriesRef: picked.ref, episodeId: subTarget, episodeRef: ep.ref)
+            subtitleNote = String(localized: "Subtitles queued for the chosen episode. Follow the progress in Downloads.")
+        } catch { subtitleNote = error.localizedDescription }
+    }
+
+    private func loadLibraryEpisodes() async {
+        guard let seriesId, libEpisodes.isEmpty else { return }
+        libEpisodes = ((try? await session.api.episodes(seriesId: seriesId)) ?? []).filter { $0.isExtra != true }
+    }
+
+    private func refreshSubtitles() async {
+        guard let provider, let picked, let seriesId else { return }
+        if sourceSeasons.count > 1, subSeason == nil {
+            subtitleNote = String(localized: "This source has several seasons: pick the one that matches this series.")
+            return
+        }
+        subtitleNote = String(localized: "Sending…")
+        do {
+            let r = try await session.api.refreshSubtitles(seriesId: seriesId, source: provider.id, seriesRef: picked.ref, season: subSeason)
             subtitleNote = String(localized: "\(r.queued) episodes queued for subtitles. Follow the progress in Downloads.")
         } catch { subtitleNote = error.localizedDescription }
     }

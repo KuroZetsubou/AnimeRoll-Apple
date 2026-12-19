@@ -279,13 +279,17 @@ public final class APIClient: @unchecked Sendable {
     /// fast start, subtitles). Shows up in the server download list as "Riparazione".
     public func repairEpisode(_ id: Int) async throws { _ = try await request("POST", "api/library/episodes/\(id)/repair") }
     public func repairSeries(_ id: Int) async throws { _ = try await request("POST", "api/library/series/\(id)/repair") }
-    /// Queues, for every episode of the series in the library, the original (ASS) subtitles from a source; no video is downloaded.
-    /// Returns how many episodes were queued and which numbers the source doesn't have.
-    public func refreshSubtitles(seriesId: Int, source: String, seriesRef: String) async throws -> (queued: Int, notFound: [Double]) {
-        struct Body: Encodable { let source: String; let seriesRef: String }
-        struct Reply: Decodable { let queued: Int; let notFound: [Double] }
-        let r: Reply = try await send("POST", "api/library/series/\(seriesId)/subtitles", json: Body(source: source, seriesRef: seriesRef))
-        return (r.queued, r.notFound)
+    /// Queues the original (ASS) subtitles from a source; no video is downloaded.
+    /// - Whole series (default): returns how many episodes were queued and which numbers the source doesn't have. When the
+    ///   source's series has several seasons and `season` is nil, nothing is queued and `seasons` lists the choices.
+    /// - One episode: pass `episodeId` (library) with `episodeRef` (the source's episode) to pair them by hand.
+    public func refreshSubtitles(seriesId: Int, source: String, seriesRef: String, season: String? = nil,
+                                 episodeId: Int? = nil, episodeRef: String? = nil) async throws -> (queued: Int, notFound: [Double], seasons: [String]) {
+        struct Body: Encodable { let source: String; let seriesRef: String; let season: String?; let episodeId: Int?; let episodeRef: String? }
+        struct Reply: Decodable { let queued: Int; let notFound: [Double]; let seasons: [String]? }
+        let r: Reply = try await send("POST", "api/library/series/\(seriesId)/subtitles",
+                                      json: Body(source: source, seriesRef: seriesRef, season: season, episodeId: episodeId, episodeRef: episodeRef))
+        return (r.queued, r.notFound, r.seasons ?? [])
     }
     public func scanInbox() async throws -> Int {
         let r: [String: Int] = try await send("POST", "api/library/scan-inbox", json: [String: String]())
